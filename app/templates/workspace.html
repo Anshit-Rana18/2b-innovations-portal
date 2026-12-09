@@ -1,0 +1,726 @@
+{% extends "base.html" %}
+
+{% block title %}{{ workspace_brand }} — Internal Mail & Daily Reports{% endblock %}
+
+{% block content %}
+<div id="workspace-app" class="h-screen w-screen overflow-hidden p-0 lg:p-3 flex flex-col lg:flex-row relative">
+  <!-- Outer Rounded Workspace Frame (matches warm charcoal bento shell) -->
+  <div class="flex-1 min-h-0 min-w-0 flex flex-col lg:flex-row lg:rounded-[26px] lg:border lg:border-stone-300/60 lg:dark:border-white/[0.08] overflow-hidden shadow-2xl bg-white/40 dark:bg-[#222021]/75 backdrop-blur-2xl">
+    <!-- Mobile Top Bar -->
+    <div class="lg:hidden flex items-center justify-between px-4 py-3 glass-surface border-b z-30 shrink-0">
+      <button
+        id="mobile-menu-btn"
+        type="button"
+        class="p-2 rounded-xl hover:bg-stone-200/60 dark:hover:bg-white/10 text-stone-700 dark:text-[#f7f5f3]"
+        aria-label="Open navigation"
+      >
+        <i data-lucide="menu" class="w-5 h-5"></i>
+      </button>
+      <div class="flex items-center gap-2">
+        <div class="w-7 h-7 rounded-xl bg-[#181718] dark:bg-white text-white dark:text-[#141416] flex items-center justify-center text-[11px] font-display font-extrabold">
+          2B
+        </div>
+        <span class="font-display font-bold text-sm text-stone-900 dark:text-[#f7f5f3]">{{ workspace_brand }}</span>
+      </div>
+      <button
+        id="mobile-compose-btn"
+        type="button"
+        class="cta-pill px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+      >
+        <i data-lucide="pen-square" class="w-3.5 h-3.5"></i>
+        <span>Compose</span>
+      </button>
+    </div>
+
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="hidden fixed inset-0 bg-black/60 backdrop-blur-xs z-30 lg:hidden"></div>
+
+    <!-- 1. LEFT SIDEBAR (Deep Obsidian Rail) -->
+    <aside
+      id="sidebar"
+      class="fixed lg:static inset-y-0 left-0 z-40 w-[264px] shrink-0 glass-surface border-r flex flex-col justify-between transition-transform duration-200 -translate-x-full lg:translate-x-0"
+    >
+      <div class="p-4 space-y-5 overflow-y-auto flex-1">
+        <!-- Brand Header -->
+        <div class="flex items-center justify-between px-1">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-2xl bg-[#181718] dark:bg-white text-white dark:text-[#141416] flex items-center justify-center shadow-md shrink-0">
+              <span class="font-display font-extrabold text-xs tracking-tight">2B</span>
+            </div>
+            <div class="min-w-0">
+              <div class="font-display font-bold text-sm tracking-tight text-stone-900 dark:text-[#f7f5f3] truncate">
+                {{ workspace_brand }}
+              </div>
+              <div class="text-[11px] text-stone-500 dark:text-[#9c9590] truncate">
+                {{ app_name }} &middot; Internal
+              </div>
+            </div>
+          </div>
+          <button
+            id="mobile-sidebar-close"
+            type="button"
+            class="lg:hidden p-1.5 rounded-lg text-stone-400 hover:text-stone-200"
+          >
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Compose Primary CTA (Crisp White Pill) -->
+        <button
+          id="btn-compose"
+          type="button"
+          class="cta-pill w-full py-2.5 px-4 rounded-full text-sm font-semibold shadow-lg transition-all flex items-center justify-between group"
+        >
+          <span class="flex items-center gap-2">
+            <i data-lucide="pen-square" class="w-4 h-4"></i>
+            <span>Compose / Report</span>
+          </span>
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-black/10 opacity-75">C</span>
+        </button>
+
+        <!-- Navigation Folders -->
+        <nav class="space-y-1" aria-label="Mailbox folders">
+          <button data-folder="inbox" type="button" class="folder-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-all">
+            <span class="flex items-center gap-2.5">
+              <i data-lucide="inbox" class="w-4 h-4"></i>
+              <span>Inbox</span>
+            </span>
+            <span id="badge-inbox" class="text-[11px] font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-[#f97316] font-semibold hidden">0</span>
+          </button>
+
+          <button data-folder="daily_reports" type="button" class="folder-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-all">
+            <span class="flex items-center gap-2.5">
+              <i data-lucide="clipboard-check" class="w-4 h-4"></i>
+              <span>Daily Reports</span>
+            </span>
+            <span id="badge-daily_reports" class="text-[11px] font-mono text-stone-400 dark:text-[#8f8883]">0</span>
+          </button>
+
+          <button data-folder="sent" type="button" class="folder-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-all">
+            <span class="flex items-center gap-2.5">
+              <i data-lucide="send" class="w-4 h-4"></i>
+              <span>Sent</span>
+            </span>
+            <span id="badge-sent" class="text-[11px] font-mono text-stone-400 dark:text-[#8f8883]">0</span>
+          </button>
+
+          <button data-folder="starred" type="button" class="folder-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-all">
+            <span class="flex items-center gap-2.5">
+              <i data-lucide="star" class="w-4 h-4"></i>
+              <span>Starred</span>
+            </span>
+            <span id="badge-starred" class="text-[11px] font-mono text-stone-400 dark:text-[#8f8883]">0</span>
+          </button>
+
+          <button data-folder="trash" type="button" class="folder-btn w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-sm font-medium transition-all">
+            <span class="flex items-center gap-2.5">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+              <span>Trash</span>
+            </span>
+            <span id="badge-trash" class="text-[11px] font-mono text-stone-400 dark:text-[#8f8883]">0</span>
+          </button>
+        </nav>
+
+        <!-- Today's Daily Report Cadence Bento Card -->
+        <div class="bento-card p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-[#9c9590]">
+              Today's Check-In
+            </span>
+            <span class="text-[10px] font-mono text-stone-400 dark:text-[#8f8883]" id="cadence-date-label"></span>
+          </div>
+
+          <button
+            type="button"
+            id="cadence-morning-btn"
+            class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition-colors text-left"
+          >
+            <span class="flex items-center gap-2 text-stone-700 dark:text-[#f7f5f3] font-medium">
+              <span id="cadence-morning-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+              Morning Plan
+            </span>
+            <span id="cadence-morning-status" class="text-[11px] text-amber-600 dark:text-[#d9e38c] font-medium">Send</span>
+          </button>
+
+          <button
+            type="button"
+            id="cadence-eod-btn"
+            class="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition-colors text-left"
+          >
+            <span class="flex items-center gap-2 text-stone-700 dark:text-[#f7f5f3] font-medium">
+              <span id="cadence-eod-dot" class="w-2 h-2 rounded-full bg-stone-400"></span>
+              EOD Report
+            </span>
+            <span id="cadence-eod-status" class="text-[11px] text-stone-600 dark:text-[#d9e38c] font-medium">Send</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- User Profile Badge + Actions -->
+      <div class="p-3 border-t border-stone-200/80 dark:border-white/[0.07] space-y-2.5">
+        <div class="flex items-center gap-2.5 p-2.5 rounded-2xl bg-white/70 dark:bg-white/[0.045] border border-stone-200/70 dark:border-white/[0.07]">
+          <div
+            id="user-avatar"
+            class="w-9 h-9 rounded-full flex items-center justify-center text-xs font-display font-bold text-white shrink-0 shadow-sm ring-2 ring-white/15"
+          ></div>
+          <div class="min-w-0 flex-1">
+            <div id="user-fullname" class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate"></div>
+            <div id="user-role" class="text-[11px] text-stone-500 dark:text-[#d9e38c] truncate font-medium"></div>
+            <div id="user-email" class="text-[10px] font-mono text-stone-500 dark:text-[#9c9590] truncate"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-1.5">
+          <button
+            id="btn-theme-toggle"
+            type="button"
+            title="Toggle Dark / Light Mode"
+            class="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl border border-stone-300/70 dark:border-white/[0.08] hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-[11px] font-medium text-stone-600 dark:text-[#d6d1cd] transition-colors"
+          >
+            <i data-lucide="sun" class="w-3.5 h-3.5 hidden dark:inline-block text-[#d9e38c]"></i>
+            <i data-lucide="moon" class="w-3.5 h-3.5 inline-block dark:hidden text-stone-700"></i>
+            <span>Theme</span>
+          </button>
+
+          <button
+            id="btn-account-modal"
+            type="button"
+            title="Account &amp; Change Password"
+            class="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl border border-stone-300/70 dark:border-white/[0.08] hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-[11px] font-medium text-stone-600 dark:text-[#d6d1cd] transition-colors"
+          >
+            <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+            <span>Password</span>
+          </button>
+
+          <button
+            id="btn-logout"
+            type="button"
+            title="Sign Out"
+            class="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-xl border border-stone-300/70 dark:border-white/[0.08] hover:bg-rose-500/15 hover:text-rose-400 hover:border-rose-500/30 text-[11px] font-medium text-stone-600 dark:text-[#d6d1cd] transition-colors"
+          >
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            <span>Logout</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 2. MIDDLE PANE (Bento Stats + Search + Email List) -->
+    <section
+      id="list-pane"
+      class="w-full lg:w-[395px] xl:w-[430px] shrink-0 pane-surface border-r flex flex-col min-h-0 flex-1 lg:flex-initial"
+    >
+      <!-- Quick Stats Header -->
+      <div class="px-4 py-3.5 border-b border-stone-200/80 dark:border-white/[0.07] space-y-3 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <h2 id="folder-title" class="font-display font-bold text-lg tracking-tight text-stone-900 dark:text-[#f7f5f3] truncate">
+              Inbox
+            </h2>
+            <span id="folder-subtitle-count" class="text-xs text-stone-400 font-mono">0</span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-stone-200/70 dark:bg-white/[0.07] text-stone-700 dark:text-[#d9e38c] border border-stone-300/60 dark:border-white/[0.08]"
+              title="Daily reports you sent in the last 7 days"
+            >
+              <i data-lucide="bar-chart-2" class="w-3 h-3"></i>
+              <span id="stat-week-reports">0</span>/wk
+            </span>
+            <span
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-800 dark:text-[#fb923c] border border-amber-500/25"
+              title="Unread messages in Inbox"
+            >
+              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-[#f97316]"></span>
+              <span id="stat-unread">0</span> unread
+            </span>
+          </div>
+        </div>
+
+        <!-- Quick Template Launchers -->
+        <div class="grid grid-cols-2 gap-2">
+          <button
+            id="quick-morning-btn"
+            type="button"
+            class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium border border-stone-300/70 dark:border-white/[0.09] bg-white/70 dark:bg-white/[0.055] text-stone-800 dark:text-[#d9e38c] hover:bg-white dark:hover:bg-white/[0.1] transition-all"
+          >
+            <i data-lucide="sunrise" class="w-3.5 h-3.5"></i>
+            <span>+ Morning Plan</span>
+          </button>
+          <button
+            id="quick-eod-btn"
+            type="button"
+            class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-2xl text-xs font-medium border border-stone-300/70 dark:border-white/[0.09] bg-white/70 dark:bg-white/[0.055] text-stone-800 dark:text-[#f7f5f3] hover:bg-white dark:hover:bg-white/[0.1] transition-all"
+          >
+            <i data-lucide="sunset" class="w-3.5 h-3.5 text-amber-500"></i>
+            <span>+ EOD Report</span>
+          </button>
+        </div>
+
+        <!-- Search Bar -->
+        <div class="relative">
+          <i data-lucide="search" class="w-3.5 h-3.5 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Search sender, subject, or content..."
+            class="w-full pl-9 pr-12 py-2 rounded-2xl text-xs bg-stone-100/90 dark:bg-white/[0.05] border border-stone-200/80 dark:border-white/[0.08] text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-[#8f8883] focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/35 focus:border-[#d9e38c]/50 transition-all"
+          />
+          <button
+            id="search-clear"
+            type="button"
+            class="hidden absolute right-8 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+            title="Clear search"
+          >
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+          <span class="kbd-hint absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">/</span>
+        </div>
+
+        <!-- Filter Chips -->
+        <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          <button data-filter="all" type="button" class="filter-chip px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-all">All</button>
+          <button data-filter="morning_report" type="button" class="filter-chip px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-all">Morning Plan</button>
+          <button data-filter="eod_report" type="button" class="filter-chip px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-all">EOD Report</button>
+          <button data-filter="general" type="button" class="filter-chip px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-all">General</button>
+          <button data-filter="unread" type="button" class="filter-chip px-3 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-all">Unread</button>
+        </div>
+      </div>
+
+      <!-- Scrollable Email List -->
+      <div id="email-list" class="flex-1 overflow-y-auto divide-y divide-stone-200/60 dark:divide-white/[0.06]"></div>
+    </section>
+
+    <!-- 3. RIGHT PANE (Reading View) -->
+    <main
+      id="reading-pane"
+      class="hidden lg:flex flex-1 flex-col min-w-0 min-h-0 pane-surface relative"
+    >
+      <!-- Empty State -->
+      <div id="reading-empty" class="flex-1 flex flex-col items-center justify-center p-8 text-center">
+        <div class="w-14 h-14 rounded-2xl bg-stone-200/80 dark:bg-white/[0.06] border border-stone-300/60 dark:border-white/[0.1] flex items-center justify-center mb-4">
+          <i data-lucide="mail-open" class="w-6 h-6 text-stone-700 dark:text-[#d9e38c]"></i>
+        </div>
+        <h3 class="font-display font-semibold text-base text-stone-900 dark:text-[#f7f5f3]">
+          Select a message or daily report
+        </h3>
+        <p class="text-xs text-stone-500 dark:text-[#a69f9a] max-w-sm mt-1.5">
+          Read colleague updates cleanly, reply in-thread, or launch a one-click Morning Work Plan or EOD Report.
+        </p>
+        <div class="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-[11px] text-stone-500 dark:text-[#a69f9a]">
+          <div class="px-3 py-2 rounded-2xl border border-stone-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.04] flex items-center gap-2">
+            <span class="kbd-hint">C</span> <span>Compose</span>
+          </div>
+          <div class="px-3 py-2 rounded-2xl border border-stone-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.04] flex items-center gap-2">
+            <span class="kbd-hint">/</span> <span>Search</span>
+          </div>
+          <div class="px-3 py-2 rounded-2xl border border-stone-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.04] flex items-center gap-2">
+            <span class="kbd-hint">J / K</span> <span>Navigate</span>
+          </div>
+          <div class="px-3 py-2 rounded-2xl border border-stone-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.04] flex items-center gap-2">
+            <span class="kbd-hint">R</span> <span>Reply</span>
+          </div>
+          <div class="px-3 py-2 rounded-2xl border border-stone-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.04] flex items-center gap-2">
+            <span class="kbd-hint">S</span> <span>Star</span>
+          </div>
+          <div class="px-3 py-2 rounded-2xl border border-stone-200/80 dark:border-white/[0.08] bg-white/50 dark:bg-white/[0.04] flex items-center gap-2">
+            <span class="kbd-hint">E</span> <span>Trash</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Reading Content -->
+      <div id="reading-content" class="hidden flex-1 flex-col min-h-0 animate-fade-slide">
+        <!-- Action Toolbar -->
+        <div class="px-5 py-3.5 border-b border-stone-200/80 dark:border-white/[0.07] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div class="flex items-center gap-1.5">
+            <button
+              id="mobile-back-btn"
+              type="button"
+              class="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-stone-300 dark:border-white/10 text-stone-700 dark:text-[#f7f5f3] mr-1"
+            >
+              <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+              <span>Back</span>
+            </button>
+
+            <button id="action-reply" type="button" class="cta-pill inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold shadow-sm">
+              <i data-lucide="reply" class="w-3.5 h-3.5"></i>
+              <span>Reply</span>
+            </button>
+            <button id="action-reply-all" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-stone-300/80 dark:border-white/10 hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-stone-700 dark:text-[#e5e0dc] transition-colors">
+              <i data-lucide="reply-all" class="w-3.5 h-3.5"></i>
+              <span class="hidden sm:inline">Reply All</span>
+            </button>
+            <button id="action-forward" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-stone-300/80 dark:border-white/10 hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-stone-700 dark:text-[#e5e0dc] transition-colors">
+              <i data-lucide="forward" class="w-3.5 h-3.5"></i>
+              <span class="hidden sm:inline">Forward</span>
+            </button>
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button id="action-star" type="button" title="Star (S)" class="p-2 rounded-full border border-stone-300/80 dark:border-white/10 hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-stone-500 dark:text-[#d6d1cd] transition-colors">
+              <i data-lucide="star" class="w-4 h-4"></i>
+            </button>
+            <button id="action-toggle-read" type="button" title="Mark Read / Unread" class="p-2 rounded-full border border-stone-300/80 dark:border-white/10 hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-stone-500 dark:text-[#d6d1cd] transition-colors">
+              <i data-lucide="mail" class="w-4 h-4"></i>
+            </button>
+            <button id="action-delete" type="button" title="Move to Trash (E)" class="p-2 rounded-full border border-stone-300/80 dark:border-white/10 hover:bg-rose-500/15 hover:text-rose-400 hover:border-rose-500/30 text-stone-500 dark:text-[#d6d1cd] transition-colors">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+            <button id="action-restore" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors">
+              <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+              <span>Restore</span>
+            </button>
+            <button id="action-delete-forever" type="button" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white transition-colors">
+              <i data-lucide="trash" class="w-3.5 h-3.5"></i>
+              <span>Delete Forever</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Message Body Scroll Container -->
+        <div class="flex-1 overflow-y-auto px-6 py-6 sm:px-8 space-y-6">
+          <div class="max-w-3xl space-y-5">
+            <!-- Category + Time -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div id="detail-category-badge"></div>
+              <span id="detail-timestamp" class="text-xs font-mono text-stone-500 dark:text-[#9c9590]"></span>
+            </div>
+
+            <!-- Subject -->
+            <h1 id="detail-subject" class="font-display text-xl sm:text-2xl font-bold tracking-tight text-stone-900 dark:text-[#f7f5f3] leading-snug"></h1>
+
+            <!-- Sender & Recipients Bento Card -->
+            <div class="bento-card p-4 space-y-3">
+              <div class="flex items-center gap-3">
+                <div id="detail-sender-avatar" class="w-10 h-10 rounded-full flex items-center justify-center text-xs font-display font-bold text-white shrink-0 ring-2 ring-white/10"></div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span id="detail-sender-name" class="text-sm font-semibold text-stone-900 dark:text-[#f7f5f3]"></span>
+                    <span id="detail-sender-role" class="text-[11px] px-2.5 py-0.5 rounded-full bg-stone-200/70 dark:bg-white/[0.08] text-stone-600 dark:text-[#d9e38c]"></span>
+                  </div>
+                  <div id="detail-sender-email" class="text-xs font-mono text-amber-700 dark:text-[#a69f9a] truncate"></div>
+                </div>
+              </div>
+
+              <div class="pt-2.5 border-t border-stone-200/70 dark:border-white/[0.07] space-y-1.5 text-xs">
+                <div class="flex items-start gap-2">
+                  <span class="text-stone-400 w-7 shrink-0 pt-0.5">To:</span>
+                  <div id="detail-recipients" class="flex flex-wrap gap-1.5"></div>
+                </div>
+                <div id="detail-cc-row" class="hidden flex items-start gap-2">
+                  <span class="text-stone-400 w-7 shrink-0 pt-0.5">CC:</span>
+                  <div id="detail-cc" class="flex flex-wrap gap-1.5"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Formatted HTML Body -->
+            <article id="detail-body" class="email-prose pt-1"></article>
+
+            <!-- Parent Thread Card (if reply) -->
+            <div id="detail-parent-wrap" class="hidden mt-6 pt-5 border-t border-stone-200/80 dark:border-white/[0.08]">
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
+                In Reply To
+              </div>
+              <div class="bento-card p-4">
+                <div id="detail-parent-meta" class="text-xs text-stone-500 dark:text-[#a69f9a] mb-2"></div>
+                <div id="detail-parent-body" class="email-prose text-sm opacity-85"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- COMPOSE MODAL / DRAWER -->
+<div id="compose-modal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/65 backdrop-blur-xs">
+  <div
+    id="compose-dialog"
+    class="elevated-card w-full sm:max-w-2xl h-[92vh] sm:h-auto sm:max-h-[90vh] rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden animate-modal-in"
+  >
+    <!-- Header -->
+    <div class="px-5 py-3.5 border-b border-stone-200/80 dark:border-white/[0.08] flex items-center justify-between bg-stone-50/80 dark:bg-white/[0.03] shrink-0">
+      <div class="flex items-center gap-2.5">
+        <div class="w-7 h-7 rounded-full bg-stone-200 dark:bg-white/10 text-stone-800 dark:text-[#d9e38c] flex items-center justify-center">
+          <i data-lucide="send" class="w-3.5 h-3.5"></i>
+        </div>
+        <span id="compose-title" class="font-display font-semibold text-sm text-stone-900 dark:text-[#f7f5f3]">
+          New Internal Message
+        </span>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="compose-expand" type="button" title="Expand / Shrink" class="hidden sm:inline-flex p-1.5 rounded-full text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-white/10">
+          <i data-lucide="maximize-2" class="w-4 h-4"></i>
+        </button>
+        <button id="compose-close" type="button" title="Close (Esc)" class="p-1.5 rounded-full text-stone-400 hover:text-stone-600 dark:hover:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-white/10">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- One-Click Daily Report Templates Bar -->
+    <div class="px-5 py-2.5 border-b border-stone-200/80 dark:border-white/[0.07] bg-white/[0.02] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-[#9c9590]">
+          Templates:
+        </span>
+        <button
+          id="tpl-morning-btn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-stone-300/70 dark:border-white/12 bg-stone-100 dark:bg-white/[0.06] text-stone-800 dark:text-[#d9e38c] hover:bg-stone-200/70 dark:hover:bg-white/12 transition-all"
+        >
+          <i data-lucide="sunrise" class="w-3.5 h-3.5"></i>
+          <span>Morning Work Plan</span>
+        </button>
+        <button
+          id="tpl-eod-btn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-[#fb923c] hover:bg-amber-500/20 transition-all"
+        >
+          <i data-lucide="sunset" class="w-3.5 h-3.5"></i>
+          <span>Evening EOD Report</span>
+        </button>
+      </div>
+
+      <select
+        id="compose-category"
+        class="text-xs rounded-full px-3 py-1 bg-white dark:bg-[#181718] border border-stone-200 dark:border-white/12 text-stone-700 dark:text-[#f7f5f3] focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40"
+      >
+        <option value="general">Tag: General</option>
+        <option value="morning_report">Tag: Morning Plan</option>
+        <option value="eod_report">Tag: EOD Report</option>
+      </select>
+    </div>
+
+    <!-- Recipients & Subject -->
+    <div class="px-5 divide-y divide-stone-200/70 dark:divide-white/[0.06] shrink-0">
+      <!-- TO field -->
+      <div class="py-2 flex items-start gap-2 relative">
+        <span class="text-xs font-medium text-stone-400 w-9 pt-1.5 shrink-0">To</span>
+        <div class="flex-1 min-w-0 flex flex-wrap items-center gap-1.5" id="to-chips-container">
+          <div id="to-chips" class="contents"></div>
+          <input
+            id="to-input"
+            type="text"
+            autocomplete="off"
+            placeholder="Type colleague name or email (e.g. anshit)..."
+            class="flex-1 min-w-[160px] py-1 bg-transparent text-xs text-stone-900 dark:text-white placeholder:text-stone-400 focus:outline-none"
+          />
+        </div>
+        <button
+          id="toggle-cc-btn"
+          type="button"
+          class="text-[11px] font-medium text-stone-400 hover:text-stone-900 dark:hover:text-[#d9e38c] px-2 py-1 rounded shrink-0"
+        >
+          + CC
+        </button>
+        <div
+          id="to-dropdown"
+          class="hidden absolute left-9 right-0 top-full mt-1 z-30 elevated-card rounded-2xl py-1 max-h-56 overflow-y-auto"
+        ></div>
+      </div>
+
+      <!-- CC field -->
+      <div id="cc-row" class="hidden py-2 flex items-start gap-2 relative">
+        <span class="text-xs font-medium text-stone-400 w-9 pt-1.5 shrink-0">CC</span>
+        <div class="flex-1 min-w-0 flex flex-wrap items-center gap-1.5" id="cc-chips-container">
+          <div id="cc-chips" class="contents"></div>
+          <input
+            id="cc-input"
+            type="text"
+            autocomplete="off"
+            placeholder="Add colleagues to CC..."
+            class="flex-1 min-w-[160px] py-1 bg-transparent text-xs text-stone-900 dark:text-white placeholder:text-stone-400 focus:outline-none"
+          />
+        </div>
+        <div
+          id="cc-dropdown"
+          class="hidden absolute left-9 right-0 top-full mt-1 z-30 elevated-card rounded-2xl py-1 max-h-56 overflow-y-auto"
+        ></div>
+      </div>
+
+      <!-- Subject field -->
+      <div class="py-2 flex items-center gap-2">
+        <span class="text-xs font-medium text-stone-400 w-9 shrink-0">Subj</span>
+        <input
+          id="compose-subject"
+          type="text"
+          placeholder="Subject..."
+          class="flex-1 py-1 bg-transparent text-sm font-medium text-stone-900 dark:text-white placeholder:text-stone-400 focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <!-- Rich-Text Formatting Toolbar -->
+    <div class="px-5 py-2 border-y border-stone-200/80 dark:border-white/[0.07] bg-stone-50/70 dark:bg-white/[0.025] flex flex-wrap items-center gap-1 relative shrink-0">
+      <button type="button" data-editor-cmd="bold" title="Bold (Ctrl+B)" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="bold" class="w-3.5 h-3.5"></i>
+      </button>
+      <button type="button" data-editor-cmd="italic" title="Italic (Ctrl+I)" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="italic" class="w-3.5 h-3.5"></i>
+      </button>
+      <button type="button" data-editor-cmd="underline" title="Underline (Ctrl+U)" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="underline" class="w-3.5 h-3.5"></i>
+      </button>
+      <div class="w-px h-4 bg-stone-300 dark:bg-white/10 mx-1"></div>
+      <button type="button" data-editor-cmd="heading" title="Section Heading" class="editor-btn px-2 py-1 rounded-lg text-[11px] font-bold text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        H3
+      </button>
+      <button type="button" data-editor-cmd="insertUnorderedList" title="Bullet List" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="list" class="w-3.5 h-3.5"></i>
+      </button>
+      <button type="button" data-editor-cmd="insertOrderedList" title="Numbered List" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="list-ordered" class="w-3.5 h-3.5"></i>
+      </button>
+      <div class="w-px h-4 bg-stone-300 dark:bg-white/10 mx-1"></div>
+      <button type="button" data-editor-cmd="code" title="Inline Code" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="code" class="w-3.5 h-3.5"></i>
+      </button>
+      <button type="button" data-editor-cmd="link" title="Insert Link" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="link" class="w-3.5 h-3.5"></i>
+      </button>
+      <button type="button" data-editor-cmd="removeFormat" title="Clear Formatting" class="editor-btn p-1.5 rounded-lg text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/70 dark:hover:bg-white/10">
+        <i data-lucide="eraser" class="w-3.5 h-3.5"></i>
+      </button>
+
+      <!-- Link Input Popover -->
+      <div id="link-popover" class="hidden absolute left-5 top-full mt-1 z-30 elevated-card rounded-2xl p-2.5 flex items-center gap-2 w-80">
+        <input
+          id="link-url-input"
+          type="url"
+          placeholder="https://..."
+          class="flex-1 px-2.5 py-1.5 rounded-xl text-xs bg-stone-100 dark:bg-white/[0.06] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white focus:outline-none"
+        />
+        <button id="link-apply-btn" type="button" class="cta-pill px-3 py-1.5 rounded-full text-xs font-semibold">Add</button>
+        <button id="link-cancel-btn" type="button" class="px-2 py-1.5 rounded-lg text-xs text-stone-400 hover:text-stone-200">Cancel</button>
+      </div>
+    </div>
+
+    <!-- Rich-Text Editable Body -->
+    <div class="flex-1 min-h-[220px] overflow-y-auto px-5 py-4">
+      <div
+        id="compose-editor"
+        contenteditable="true"
+        data-placeholder="Write your update or select a one-click Daily Report template above..."
+        class="email-prose min-h-[190px] outline-none"
+      ></div>
+    </div>
+
+    <!-- Footer -->
+    <div class="px-5 py-3 border-t border-stone-200/80 dark:border-white/[0.08] bg-stone-50/80 dark:bg-white/[0.03] flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div id="compose-error" class="text-xs text-rose-400 font-medium flex-1 min-w-[160px]"></div>
+      <div class="flex items-center gap-2">
+        <button
+          id="compose-discard"
+          type="button"
+          class="px-4 py-2 rounded-full text-xs font-medium text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/60 dark:hover:bg-white/10 transition-colors"
+        >
+          Discard
+        </button>
+        <button
+          id="compose-send"
+          type="button"
+          class="cta-pill px-4 py-2 rounded-full text-xs font-semibold shadow-lg flex items-center gap-2 disabled:opacity-60"
+        >
+          <span>Send Internally</span>
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded-full bg-black/10 opacity-75">Ctrl+Enter</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ACCOUNT & CHANGE PASSWORD MODAL -->
+<div id="account-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs">
+  <div class="elevated-card w-full max-w-md rounded-[24px] overflow-hidden animate-modal-in">
+    <div class="px-5 py-4 border-b border-stone-200/80 dark:border-white/[0.08] flex items-center justify-between">
+      <div class="flex items-center gap-2.5">
+        <i data-lucide="shield-check" class="w-4 h-4 text-amber-600 dark:text-[#d9e38c]"></i>
+        <h3 class="font-display font-semibold text-sm text-stone-900 dark:text-[#f7f5f3]">
+          Account &amp; Security
+        </h3>
+      </div>
+      <button id="account-modal-close" type="button" class="p-1.5 rounded-full text-stone-400 hover:text-stone-600 dark:hover:text-stone-200">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <div class="p-5 space-y-5">
+      <div class="bento-card flex items-center gap-3 p-3.5">
+        <div id="modal-user-avatar" class="w-11 h-11 rounded-full flex items-center justify-center text-sm font-display font-bold text-white shrink-0"></div>
+        <div class="min-w-0">
+          <div id="modal-user-name" class="text-sm font-semibold text-stone-900 dark:text-[#f7f5f3] truncate"></div>
+          <div id="modal-user-role" class="text-xs text-stone-500 dark:text-[#d9e38c] truncate"></div>
+          <div id="modal-user-email" class="text-xs font-mono text-stone-500 dark:text-[#a69f9a] truncate"></div>
+        </div>
+      </div>
+
+      <form id="change-password-form" class="space-y-3.5">
+        <div class="text-xs font-semibold uppercase tracking-wider text-stone-400">
+          Change Password
+        </div>
+
+        <div id="cp-alert" class="hidden px-3 py-2 rounded-xl text-xs font-medium border"></div>
+
+        <div class="space-y-1">
+          <label for="cp-current" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">Current Password</label>
+          <input
+            id="cp-current"
+            type="password"
+            required
+            class="w-full px-3.5 py-2 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <label for="cp-new" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">New Password</label>
+          <input
+            id="cp-new"
+            type="password"
+            required
+            minlength="6"
+            placeholder="Minimum 6 characters"
+            class="w-full px-3.5 py-2 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <label for="cp-confirm" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">Confirm New Password</label>
+          <input
+            id="cp-confirm"
+            type="password"
+            required
+            minlength="6"
+            class="w-full px-3.5 py-2 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40"
+          />
+        </div>
+
+        <button
+          id="cp-submit"
+          type="submit"
+          class="cta-pill w-full py-2.5 px-4 rounded-full text-xs font-semibold shadow-md transition-all disabled:opacity-60"
+        >
+          Update Password
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST CONTAINER -->
+<div id="toast-container" class="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 pointer-events-none"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.CURRENT_USER = {{ user_json | tojson }};
+  window.APP_CONFIG = {
+    emailSuffix: "{{ email_suffix }}",
+    workspaceBrand: "{{ workspace_brand }}"
+  };
+</script>
+<script src="/static/js/workspace.js"></script>
+{% endblock %}

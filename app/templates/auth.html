@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+
+{% block title %}
+  {% if mode == "register" %}Create Account — {{ app_name }}{% else %}Sign In — {{ app_name }}{% endif %}
+{% endblock %}
+
+{% block content %}
+<div class="relative min-h-screen flex flex-col justify-between px-4 py-6 sm:px-6 lg:px-8">
+  <!-- Top Header -->
+  <header class="max-w-6xl w-full mx-auto flex items-center justify-between">
+    <a href="/" class="flex items-center gap-3 group">
+      <div class="w-10 h-10 rounded-2xl bg-[#181718] dark:bg-white text-white dark:text-[#141416] flex items-center justify-center shadow-lg">
+        <span class="font-display font-extrabold text-sm tracking-tight">2B</span>
+      </div>
+      <div>
+        <div class="font-display font-bold text-base tracking-tight text-stone-900 dark:text-[#f7f5f3] flex items-center gap-2">
+          {{ app_name }}
+          <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-stone-200/80 dark:bg-white/10 text-stone-700 dark:text-[#d9e38c] border border-stone-300/60 dark:border-white/10">
+            {{ workspace_brand }}
+          </span>
+        </div>
+        <p class="text-xs text-stone-500 dark:text-[#a69f9a]">Closed-Loop Internal Webmail &amp; Daily Reporting</p>
+      </div>
+    </a>
+
+    <button
+      id="auth-theme-toggle"
+      type="button"
+      class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-stone-300/70 dark:border-white/10 bg-white/75 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/10 text-xs font-medium text-stone-700 dark:text-[#f7f5f3] transition-all backdrop-blur-md"
+      title="Toggle Dark / Light Mode"
+    >
+      <i data-lucide="sun" class="w-4 h-4 hidden dark:inline-block text-[#d9e38c]"></i>
+      <i data-lucide="moon" class="w-4 h-4 inline-block dark:hidden text-stone-700"></i>
+      <span class="hidden sm:inline dark:hidden">Dark Mode</span>
+      <span class="hidden dark:sm:inline">Light Mode</span>
+    </button>
+  </header>
+
+  <!-- Main Auth Card -->
+  <main class="w-full max-w-md mx-auto my-8 animate-fade-slide">
+    <div class="elevated-card rounded-[26px] p-6 sm:p-8 backdrop-blur-2xl bg-white/85 dark:bg-[#232122]/90 border border-stone-200/80 dark:border-white/10">
+      <!-- Mode Tabs -->
+      <div class="grid grid-cols-2 p-1 rounded-2xl bg-stone-100 dark:bg-[#161516] border border-stone-200/70 dark:border-white/[0.07] mb-6">
+        <button
+          type="button"
+          data-auth-tab="login"
+          class="auth-tab py-2 text-sm font-medium rounded-xl transition-all"
+        >
+          Sign In
+        </button>
+        <button
+          type="button"
+          data-auth-tab="register"
+          class="auth-tab py-2 text-sm font-medium rounded-xl transition-all"
+        >
+          Create Account
+        </button>
+      </div>
+
+      <!-- Error / Status Banner -->
+      <div
+        id="auth-alert"
+        class="hidden mb-5 px-3.5 py-2.5 rounded-2xl text-xs font-medium border flex items-start gap-2.5"
+      >
+        <i data-lucide="alert-circle" class="w-4 h-4 shrink-0 mt-0.5"></i>
+        <span id="auth-alert-text"></span>
+      </div>
+
+      <!-- LOGIN FORM -->
+      <form id="login-form" class="space-y-4 {% if mode == 'register' %}hidden{% endif %}" novalidate>
+        <div>
+          <h1 class="font-display text-xl font-bold tracking-tight text-stone-900 dark:text-[#f7f5f3]">
+            Welcome back
+          </h1>
+          <p class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1">
+            Sign in with your <span class="font-mono text-amber-700 dark:text-[#d9e38c]">{{ email_suffix }}</span> company address.
+          </p>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="login-email" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Internal Email
+          </label>
+          <div class="relative">
+            <i data-lucide="mail" class="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input
+              id="login-email"
+              name="internal_email"
+              type="text"
+              autocomplete="username"
+              required
+              placeholder="anshit.tob@tobe.internal"
+              class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+            />
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="login-password" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Password
+          </label>
+          <div class="relative">
+            <i data-lucide="lock" class="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              placeholder="Enter your password"
+              class="w-full pl-10 pr-10 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+            />
+            <button
+              type="button"
+              data-toggle-password="login-password"
+              class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+              aria-label="Show or hide password"
+            >
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between pt-0.5">
+          <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+            <input
+              id="login-remember"
+              type="checkbox"
+              checked
+              class="w-4 h-4 rounded border-stone-300 dark:border-white/20 text-stone-900 focus:ring-[#d9e38c]/40 bg-transparent"
+            />
+            <span class="text-xs text-stone-600 dark:text-[#b6b0ab]">Remember me (30 days)</span>
+          </label>
+          <span class="text-[11px] text-stone-400">Encrypted JWT session</span>
+        </div>
+
+        <button
+          type="submit"
+          id="login-submit"
+          class="cta-pill w-full py-2.5 px-5 rounded-full text-sm font-semibold shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          <span>Sign In to Workspace</span>
+          <i data-lucide="arrow-right" class="w-4 h-4"></i>
+        </button>
+
+        <!-- Admin Quick Fill -->
+        <div class="pt-4 border-t border-stone-200/80 dark:border-white/[0.08]">
+          <p class="text-[11px] uppercase tracking-wider font-semibold text-stone-400 mb-2">
+            Admin Quick Fill (Default: Password@123)
+          </p>
+          <button
+            type="button"
+            data-demo-fill="anshit.tob@tobe.internal"
+            class="w-full text-left px-3.5 py-2.5 rounded-2xl border border-stone-200 dark:border-white/10 bg-stone-50/80 dark:bg-white/[0.04] hover:border-[#d9e38c]/45 hover:bg-white/10 transition-all flex items-center justify-between gap-2"
+          >
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-stone-800 dark:text-[#f7f5f3] flex items-center gap-2">
+                Anshit
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#d9e38c] border border-amber-500/25">Admin</span>
+              </div>
+              <div class="text-[11px] font-mono text-stone-500 dark:text-[#a69f9a] truncate">anshit.tob@tobe.internal</div>
+            </div>
+            <i data-lucide="sparkles" class="w-4 h-4 text-amber-600 dark:text-[#d9e38c] shrink-0"></i>
+          </button>
+        </div>
+      </form>
+
+      <!-- REGISTER FORM -->
+      <form id="register-form" class="space-y-4 {% if mode != 'register' %}hidden{% endif %}" novalidate>
+        <div>
+          <h1 class="font-display text-xl font-bold tracking-tight text-stone-900 dark:text-[#f7f5f3]">
+            Join 2B Innovations
+          </h1>
+          <p class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1">
+            Claim your internal <span class="font-mono text-amber-700 dark:text-[#d9e38c]">{{ email_suffix }}</span> address.
+          </p>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="reg-fullname" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Full Name
+          </label>
+          <input
+            id="reg-fullname"
+            name="full_name"
+            type="text"
+            required
+            placeholder="e.g., Anshit Sharma"
+            class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+          />
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="reg-role" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Department / Role
+          </label>
+          <input
+            id="reg-role"
+            name="role"
+            type="text"
+            required
+            placeholder="e.g., Software Engineer"
+            class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+          />
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            {% for preset in ["Engineering", "Product", "Design", "Operations", "Growth"] %}
+            <button
+              type="button"
+              data-role-chip="{{ preset }}"
+              class="text-[11px] px-2.5 py-1 rounded-full border border-stone-200 dark:border-white/10 text-stone-600 dark:text-[#b6b0ab] hover:border-[#d9e38c]/50 hover:text-stone-900 dark:hover:text-[#d9e38c] transition-colors"
+            >
+              {{ preset }}
+            </button>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="reg-username" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Desired Username
+          </label>
+          <div class="flex items-stretch rounded-2xl overflow-hidden border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/[0.05] focus-within:ring-2 focus-within:ring-[#d9e38c]/40 focus-within:border-[#d9e38c]/60 transition-all">
+            <input
+              id="reg-username"
+              name="username"
+              type="text"
+              required
+              placeholder="firstname"
+              class="flex-1 min-w-0 px-3.5 py-2.5 bg-transparent text-sm text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none"
+            />
+            <span class="px-3 flex items-center text-xs font-mono bg-stone-200/70 dark:bg-white/[0.07] text-stone-700 dark:text-[#d9e38c] border-l border-stone-200 dark:border-white/10 select-none">
+              {{ email_suffix }}
+            </span>
+          </div>
+          <p class="text-[11px] text-stone-500 dark:text-[#a69f9a]">
+            Address preview: <span id="reg-email-preview" class="font-mono text-amber-700 dark:text-[#d9e38c]">username{{ email_suffix }}</span>
+          </p>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="reg-password" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Password <span class="text-stone-400 font-normal">(min 6 chars)</span>
+          </label>
+          <div class="relative">
+            <input
+              id="reg-password"
+              name="password"
+              type="password"
+              required
+              minlength="6"
+              placeholder="Create a strong password"
+              class="w-full pl-3.5 pr-10 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+            />
+            <button
+              type="button"
+              data-toggle-password="reg-password"
+              class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+              aria-label="Show or hide password"
+            >
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <div class="h-1 w-full rounded-full bg-stone-200 dark:bg-white/10 overflow-hidden">
+            <div id="reg-strength-bar" class="h-full w-0 transition-all duration-300 rounded-full bg-rose-500"></div>
+          </div>
+        </div>
+
+        <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+          <input
+            id="reg-remember"
+            type="checkbox"
+            checked
+            class="w-4 h-4 rounded border-stone-300 dark:border-white/20 text-stone-900 focus:ring-[#d9e38c]/40 bg-transparent"
+          />
+          <span class="text-xs text-stone-600 dark:text-[#b6b0ab]">Keep me signed in on this device</span>
+        </label>
+
+        <button
+          type="submit"
+          id="register-submit"
+          class="cta-pill w-full py-2.5 px-5 rounded-full text-sm font-semibold shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+        >
+          <span>Create Internal Account</span>
+          <i data-lucide="sparkles" class="w-4 h-4"></i>
+        </button>
+      </form>
+    </div>
+  </main>
+
+  <footer class="max-w-6xl w-full mx-auto text-center text-xs text-stone-500 dark:text-[#7e7874]">
+    {{ app_name }} &middot; Closed-Loop Internal Workspace &middot; All messages stay strictly inside your internal database
+  </footer>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.AUTH_CONFIG = {
+    mode: "{{ mode }}",
+    emailSuffix: "{{ email_suffix }}"
+  };
+</script>
+<script src="/static/js/auth.js"></script>
+{% endblock %}

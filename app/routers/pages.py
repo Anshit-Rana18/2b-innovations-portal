@@ -27,7 +27,8 @@ def workspace_page(
         context={
             "app_name": settings.APP_NAME,
             "workspace_brand": settings.WORKSPACE_BRAND,
-            "email_suffix": settings.INTERNAL_EMAIL_SUFFIX,
+            "email_domain": settings.EMAIL_DOMAIN,
+            "admin_email": settings.ADMIN_EMAIL,
             "user_json": UserPublic.model_validate(current_user).model_dump(mode="json"),
         },
     )
@@ -49,7 +50,8 @@ def login_page(
             "mode": "login",
             "app_name": settings.APP_NAME,
             "workspace_brand": settings.WORKSPACE_BRAND,
-            "email_suffix": settings.INTERNAL_EMAIL_SUFFIX,
+            "email_domain": settings.EMAIL_DOMAIN,
+            "admin_email": settings.ADMIN_EMAIL,
         },
     )
 
@@ -70,6 +72,7 @@ def register_page(
             "mode": "register",
             "app_name": settings.APP_NAME,
             "workspace_brand": settings.WORKSPACE_BRAND,
-            "email_suffix": settings.INTERNAL_EMAIL_SUFFIX,
+            "email_domain": settings.EMAIL_DOMAIN,
+            "admin_email": settings.ADMIN_EMAIL,
         },
     )

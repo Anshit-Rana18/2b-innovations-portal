@@ -1,0 +1,71 @@
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import User
+from app.schemas import AdminCreateUserRequest, AdminRoleUpdateRequest, UserPublic
+from app.security import get_current_admin, hash_password, pick_avatar_color
+
+router = APIRouter(prefix="/api/admin", tags=["admin"])
+
+
+@router.get("/users", response_model=list[UserPublic])
+def list_all_users(
+    _admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    users = db.query(User).order_by(User.is_admin.desc(), User.full_name.asc()).all()
+    return [UserPublic.model_validate(u) for u in users]
+
+
+@router.post("/users", status_code=status.HTTP_201_CREATED, response_model=UserPublic)
+def create_user_by_admin(
+    payload: AdminCreateUserRequest,
+    _admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    existing = db.query(User).filter(User.internal_email == payload.email).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"The Gmail account {payload.email} is already registered.",
+        )
+
+    user = User(
+        full_name=payload.full_name,
+        internal_email=payload.email,
+        password_hash=hash_password(payload.password),
+        role=payload.role,
+        is_admin=payload.is_admin,
+        avatar_color=pick_avatar_color(payload.email),
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return UserPublic.model_validate(user)
+
+
+@router.patch("/users/{user_id}/role", response_model=UserPublic)
+def update_user_admin_role(
+    user_id: int,
+    payload: AdminRoleUpdateRequest,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    if target.id == admin.id and not payload.is_admin:
+        admin_count = db.query(User).filter(User.is_admin.is_(True)).count()
+        if admin_count <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot remove admin privileges from the only admin.",
+            )
+
+    target.is_admin = payload.is_admin
+    db.add(target)
+    db.commit()
+    db.refresh(target)
+    return UserPublic.model_validate(target)

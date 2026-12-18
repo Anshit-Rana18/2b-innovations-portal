@@ -11,8 +11,10 @@ services:
         value: 2B Innovations
       - key: WORKSPACE_BRAND
         value: ToBe Innovations
-      - key: INTERNAL_EMAIL_SUFFIX
-        value: .tob@tobe.internal
+      - key: EMAIL_DOMAIN
+        value: "@gmail.com"
+      - key: ADMIN_EMAIL
+        value: ranaanshit3@gmail.com
       - key: COOKIE_SECURE
         value: "true"
       - key: AUTO_SEED_ON_EMPTY

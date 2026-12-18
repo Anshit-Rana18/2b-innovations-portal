@@ -1,16 +1,33 @@
+import re
 from datetime import datetime
 from typing import Literal
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 
 EmailCategory = Literal["morning_report", "eod_report", "general"]
 FolderType = Literal["inbox", "daily_reports", "sent", "starred", "trash"]
 
+GMAIL_RE = re.compile(r"^[a-z0-9][a-z0-9._+-]{1,62}@gmail\.com$")
+
+
+def validate_gmail_address(raw: str) -> str:
+    cleaned = raw.strip().lower()
+    if "@" not in cleaned:
+        cleaned = f"{cleaned}@gmail.com"
+    if not GMAIL_RE.match(cleaned) or ".." in cleaned.split("@")[0]:
+        raise ValueError("Please enter a valid @gmail.com address (e.g. yourname@gmail.com)")
+    return cleaned
+
 
 class RegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=120)
     role: str = Field(..., min_length=2, max_length=100)
-    username: str = Field(..., min_length=2, max_length=60)
+    email: str = Field(
+        ...,
+        min_length=5,
+        max_length=160,
+        validation_alias=AliasChoices("email", "internal_email", "username"),
+    )
     password: str = Field(..., min_length=6, max_length=128)
     remember_me: bool = True
 
@@ -22,31 +39,26 @@ class RegisterRequest(BaseModel):
             raise ValueError("Must be at least 2 characters")
         return cleaned
 
-    @field_validator("username")
+    @field_validator("email")
     @classmethod
-    def clean_username(cls, v: str) -> str:
-        cleaned = v.strip().lower()
-        # Allow user to pass either 'anshit' or 'anshit.tob@tobe.internal'
-        if cleaned.endswith(".tob@tobe.internal"):
-            cleaned = cleaned[: -len(".tob@tobe.internal")]
-        elif "@" in cleaned:
-            raise ValueError("Only enter your username; .tob@tobe.internal is appended automatically")
-        if not cleaned or not all(ch.isalnum() or ch in "._-" for ch in cleaned):
-            raise ValueError("Username may only contain letters, numbers, dots, underscores, or hyphens")
-        if cleaned.startswith(".") or cleaned.endswith(".") or ".." in cleaned:
-            raise ValueError("Username cannot start/end with a dot or contain consecutive dots")
-        return cleaned
+    def check_gmail(cls, v: str) -> str:
+        return validate_gmail_address(v)
 
 
 class LoginRequest(BaseModel):
-    internal_email: str = Field(..., min_length=5, max_length=160)
+    email: str = Field(
+        ...,
+        min_length=3,
+        max_length=160,
+        validation_alias=AliasChoices("email", "internal_email"),
+    )
     password: str = Field(..., min_length=1, max_length=128)
     remember_me: bool = True
 
-    @field_validator("internal_email")
+    @field_validator("email")
     @classmethod
     def normalize_email(cls, v: str) -> str:
-        return v.strip().lower()
+        return validate_gmail_address(v)
 
 
 class ChangePasswordRequest(BaseModel):
@@ -60,10 +72,36 @@ class UserPublic(BaseModel):
     full_name: str
     internal_email: str
     role: str
+    is_admin: bool
     avatar_color: str
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class AdminCreateUserRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    role: str = Field(default="Team Member", min_length=2, max_length=100)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=6, max_length=128)
+    is_admin: bool = True
+
+    @field_validator("full_name", "role")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        cleaned = " ".join(v.strip().split())
+        if len(cleaned) < 2:
+            raise ValueError("Must be at least 2 characters")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def check_gmail(cls, v: str) -> str:
+        return validate_gmail_address(v)
+
+
+class AdminRoleUpdateRequest(BaseModel):
+    is_admin: bool
 
 
 class SendEmailRequest(BaseModel):
@@ -130,3 +168,54 @@ class StatsOut(BaseModel):
     reports_this_week: int
     morning_sent_today: bool
     eod_sent_today: bool
+    chat_unread_count: int = 0
+
+
+class DirectChatRequest(BaseModel):
+    target_user_id: int
+
+
+class CreateGroupRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    description: str = Field(default="", max_length=255)
+    member_ids: list[int] = Field(default_factory=list)
+
+    @field_validator("name", "description")
+    @classmethod
+    def clean_strings(cls, v: str) -> str:
+        return " ".join(v.strip().split())
+
+
+class GroupMembersRequest(BaseModel):
+    user_ids: list[int] = Field(..., min_length=1)
+
+
+class SendChatMessageRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+    @field_validator("content")
+    @classmethod
+    def clean_content(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Message cannot be empty")
+        return cleaned
+
+
+class ChatMessageOut(BaseModel):
+    id: int
+    room_id: int
+    sender: UserPublic
+    content: str
+    created_at: datetime
+
+
+class ChatRoomOut(BaseModel):
+    id: int
+    name: str
+    description: str
+    room_type: Literal["direct", "group"]
+    members: list[UserPublic]
+    unread_count: int
+    last_message: ChatMessageOut | None = None
+    updated_at: datetime

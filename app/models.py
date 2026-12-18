@@ -25,7 +25,8 @@ class User(Base):
     internal_email: Mapped[str] = mapped_column(String(160), unique=True, index=True, nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(100), nullable=False, default="Team Member")
-    avatar_color: Mapped[str] = mapped_column(String(32), nullable=False, default="#6366f1")
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    avatar_color: Mapped[str] = mapped_column(String(32), nullable=False, default="#d97706")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     sent_emails: Mapped[list["Email"]] = relationship(
@@ -35,6 +36,11 @@ class User(Base):
     )
     mailbox_states: Mapped[list["EmailMailboxState"]] = relationship(
         "EmailMailboxState",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    chat_memberships: Mapped[list["ChatMember"]] = relationship(
+        "ChatMember",
         back_populates="user",
         cascade="all, delete-orphan",
     )
@@ -92,3 +98,67 @@ class EmailMailboxState(Base):
 
     email: Mapped["Email"] = relationship("Email", back_populates="mailbox_states")
     user: Mapped["User"] = relationship("User", back_populates="mailbox_states")
+
+
+class ChatRoom(Base):
+    __tablename__ = "chat_rooms"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True, default="")
+    room_type: Mapped[str] = mapped_column(String(16), nullable=False, default="group", index=True)  # direct | group
+    direct_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
+
+    members: Mapped[list["ChatMember"]] = relationship(
+        "ChatMember",
+        back_populates="room",
+        cascade="all, delete-orphan",
+    )
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        "ChatMessage",
+        back_populates="room",
+        cascade="all, delete-orphan",
+    )
+
+
+class ChatMember(Base):
+    __tablename__ = "chat_members"
+    __table_args__ = (
+        UniqueConstraint("room_id", "user_id", name="uq_chat_room_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    room_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("chat_rooms.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    member_role: Mapped[str] = mapped_column(String(16), nullable=False, default="member")  # owner | member
+    last_read_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    room: Mapped["ChatRoom"] = relationship("ChatRoom", back_populates="members")
+    user: Mapped["User"] = relationship("User", back_populates="chat_memberships")
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    room_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("chat_rooms.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    sender_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
+
+    room: Mapped["ChatRoom"] = relationship("ChatRoom", back_populates="messages")
+    sender: Mapped["User"] = relationship("User")

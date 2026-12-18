@@ -63,13 +63,10 @@ def decode_access_token(token: str) -> Optional[dict]:
         return None
 
 
-def get_optional_current_user(
-    db: Session = Depends(get_db),
-    tobe_session: str | None = Cookie(default=None),
-) -> User | None:
-    if not tobe_session:
+def get_user_from_token(token: str | None, db: Session) -> User | None:
+    if not token:
         return None
-    payload = decode_access_token(tobe_session)
+    payload = decode_access_token(token)
     if not payload or "sub" not in payload:
         return None
     try:
@@ -77,6 +74,13 @@ def get_optional_current_user(
     except (TypeError, ValueError):
         return None
     return db.query(User).filter(User.id == user_id).first()
+
+
+def get_optional_current_user(
+    db: Session = Depends(get_db),
+    tobe_session: str | None = Cookie(default=None),
+) -> User | None:
+    return get_user_from_token(tobe_session, db)
 
 
 def get_current_user(
@@ -88,3 +92,14 @@ def get_current_user(
             detail="Authentication required",
         )
     return user
+
+
+def get_current_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if not current_user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required for this action.",
+        )
+    return current_user

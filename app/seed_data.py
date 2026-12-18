@@ -1,38 +1,62 @@
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
-from app.models import Email, EmailMailboxState, User
+from app.config import get_settings
+from app.models import (
+    ChatMember,
+    ChatMessage,
+    ChatRoom,
+    Email,
+    EmailMailboxState,
+    User,
+)
 from app.sanitizer import html_to_plain_text, sanitize_email_html
 from app.security import hash_password, pick_avatar_color
 
 
-SEED_USERS = [
-    {
-        "full_name": "Anshit",
-        "internal_email": "anshit.tob@tobe.internal",
-        "role": "Admin",
-        "password": "Password@123",
-    },
-]
+def get_seed_users() -> list[dict]:
+    settings = get_settings()
+    return [
+        {
+            "full_name": "Anshit",
+            "internal_email": settings.ADMIN_EMAIL.strip().lower(),
+            "role": "Admin",
+            "is_admin": True,
+            "password": settings.ADMIN_DEFAULT_PASSWORD,
+        }
+    ]
 
 
 def seed_database(db: Session, force: bool = False) -> dict[str, int]:
+    seed_users = get_seed_users()
+    admin_email = seed_users[0]["internal_email"]
+
     if not force and db.query(User).count() > 0:
+        # Ensure configured primary admin exists and has is_admin=True if upgrading from v1
+        existing_admin = db.query(User).filter(User.internal_email == admin_email).first()
+        if existing_admin and not existing_admin.is_admin:
+            existing_admin.is_admin = True
+            db.add(existing_admin)
+            db.commit()
         return {"users_created": 0, "emails_created": 0}
 
     if force:
+        db.query(ChatMessage).delete()
+        db.query(ChatMember).delete()
+        db.query(ChatRoom).delete()
         db.query(EmailMailboxState).delete()
         db.query(Email).delete()
         db.query(User).delete()
         db.commit()
 
     users_by_email: dict[str, User] = {}
-    for entry in SEED_USERS:
+    for entry in seed_users:
         user = User(
             full_name=entry["full_name"],
             internal_email=entry["internal_email"],
             password_hash=hash_password(entry["password"]),
             role=entry["role"],
+            is_admin=entry["is_admin"],
             avatar_color=pick_avatar_color(entry["internal_email"]),
         )
         db.add(user)
@@ -40,15 +64,16 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
         users_by_email[user.internal_email] = user
 
     now = datetime.now(timezone.utc)
-    admin = users_by_email["anshit.tob@tobe.internal"]
+    admin = users_by_email[admin_email]
 
-    welcome_html = sanitize_email_html("""
-        <h3>2B Innovations Internal Portal Ready</h3>
-        <p>Welcome <strong>Anshit</strong>! You are configured as the workspace <strong>Admin</strong> (<code>anshit.tob@tobe.internal</code>).</p>
+    welcome_html = sanitize_email_html(f"""
+        <h3>2B Innovations Internal Mail &amp; Team Chat Ready</h3>
+        <p>Welcome <strong>{admin.full_name}</strong>! You are signed in as the workspace <strong>Admin</strong> (<code>{admin.internal_email}</code>).</p>
         <ul>
-            <li><strong>Invite / Add Team Members:</strong> Colleagues can self-register at <code>/register</code> with their name, role, and username (auto-appends <code>.tob@tobe.internal</code>).</li>
+            <li><strong>Gmail Sign-In &amp; Mail:</strong> Colleagues sign up at <code>/register</code> using their <code>@gmail.com</code> address and receive internal mail &amp; daily reports directly at that address.</li>
+            <li><strong>Admin Controls:</strong> Only an Admin can create another Admin or promote users from the <strong>Admin</strong> panel in the sidebar.</li>
+            <li><strong>Real-Time Team Chat:</strong> Switch to <strong>Team Chat</strong> in the left sidebar to create groups, message teammates 1:1, and receive live notifications with zero page refresh.</li>
             <li><strong>Security Tip:</strong> Click <strong>Password</strong> in the bottom-left sidebar to update your default password right away.</li>
-            <li><strong>Daily Reporting:</strong> Use the one-click <strong>Morning Work Plan</strong> and <strong>Evening EOD Report</strong> templates inside Compose.</li>
         </ul>
     """)
     welcome_text = html_to_plain_text(welcome_html)
@@ -57,7 +82,7 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
         sender_id=admin.id,
         recipient_email=admin.internal_email,
         cc_emails="",
-        subject="Welcome to 2B Innovations — Admin Workspace Ready",
+        subject="Welcome to 2B Innovations — Mail & Team Chat Ready",
         body_html=welcome_html,
         body_text=welcome_text,
         category="general",
@@ -89,6 +114,37 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
             is_starred=True,
             is_deleted=False,
             updated_at=now,
+        )
+    )
+
+    # Create a starter Team Channel
+    general_room = ChatRoom(
+        name="2B General",
+        description="Company-wide announcements & quick updates",
+        room_type="group",
+        created_by=admin.id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(general_room)
+    db.flush()
+
+    starter_msg = ChatMessage(
+        room_id=general_room.id,
+        sender_id=admin.id,
+        content="Welcome to 2B Innovations Team Chat! Create groups or start a direct message anytime.",
+        created_at=now,
+    )
+    db.add(starter_msg)
+    db.flush()
+
+    db.add(
+        ChatMember(
+            room_id=general_room.id,
+            user_id=admin.id,
+            member_role="owner",
+            last_read_message_id=starter_msg.id,
+            joined_at=now,
         )
     )
 

@@ -19,7 +19,7 @@
             {{ workspace_brand }}
           </span>
         </div>
-        <p class="text-xs text-stone-500 dark:text-[#a69f9a]">Closed-Loop Internal Webmail &amp; Daily Reporting</p>
+        <p class="text-xs text-stone-500 dark:text-[#a69f9a]">Internal Webmail, Team Chat &amp; Daily Reporting</p>
       </div>
     </a>
 
@@ -73,23 +73,23 @@
             Welcome back
           </h1>
           <p class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1">
-            Sign in with your <span class="font-mono text-amber-700 dark:text-[#d9e38c]">{{ email_suffix }}</span> company address.
+            Sign in with your <span class="font-mono text-amber-700 dark:text-[#d9e38c]">@gmail.com</span> account.
           </p>
         </div>
 
         <div class="space-y-1.5">
           <label for="login-email" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
-            Internal Email
+            Gmail Address
           </label>
           <div class="relative">
             <i data-lucide="mail" class="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
             <input
               id="login-email"
-              name="internal_email"
-              type="text"
+              name="email"
+              type="email"
               autocomplete="username"
               required
-              placeholder="anshit.tob@tobe.internal"
+              placeholder="yourname@gmail.com"
               class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
             />
           </div>
@@ -150,7 +150,7 @@
           </p>
           <button
             type="button"
-            data-demo-fill="anshit.tob@tobe.internal"
+            data-demo-fill="{{ admin_email }}"
             class="w-full text-left px-3.5 py-2.5 rounded-2xl border border-stone-200 dark:border-white/10 bg-stone-50/80 dark:bg-white/[0.04] hover:border-[#d9e38c]/45 hover:bg-white/10 transition-all flex items-center justify-between gap-2"
           >
             <div class="min-w-0">
@@ -158,7 +158,7 @@
                 Anshit
                 <span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-[#d9e38c] border border-amber-500/25">Admin</span>
               </div>
-              <div class="text-[11px] font-mono text-stone-500 dark:text-[#a69f9a] truncate">anshit.tob@tobe.internal</div>
+              <div class="text-[11px] font-mono text-stone-500 dark:text-[#a69f9a] truncate">{{ admin_email }}</div>
             </div>
             <i data-lucide="sparkles" class="w-4 h-4 text-amber-600 dark:text-[#d9e38c] shrink-0"></i>
           </button>
@@ -172,7 +172,7 @@
             Join 2B Innovations
           </h1>
           <p class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1">
-            Claim your internal <span class="font-mono text-amber-700 dark:text-[#d9e38c]">{{ email_suffix }}</span> address.
+            Register with your <span class="font-mono text-amber-700 dark:text-[#d9e38c]">@gmail.com</span> account as a team member.
           </p>
         </div>
 
@@ -185,7 +185,7 @@
             name="full_name"
             type="text"
             required
-            placeholder="e.g., Anshit Sharma"
+            placeholder="e.g., Sameer Verma"
             class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
           />
         </div>
@@ -216,24 +216,22 @@
         </div>
 
         <div class="space-y-1.5">
-          <label for="reg-username" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
-            Desired Username
+          <label for="reg-email" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
+            Gmail Address
           </label>
-          <div class="flex items-stretch rounded-2xl overflow-hidden border border-stone-200 dark:border-white/10 bg-stone-50 dark:bg-white/[0.05] focus-within:ring-2 focus-within:ring-[#d9e38c]/40 focus-within:border-[#d9e38c]/60 transition-all">
+          <div class="relative">
+            <i data-lucide="mail" class="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
             <input
-              id="reg-username"
-              name="username"
-              type="text"
+              id="reg-email"
+              name="email"
+              type="email"
               required
-              placeholder="firstname"
-              class="flex-1 min-w-0 px-3.5 py-2.5 bg-transparent text-sm text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none"
+              placeholder="yourname@gmail.com"
+              class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
             />
-            <span class="px-3 flex items-center text-xs font-mono bg-stone-200/70 dark:bg-white/[0.07] text-stone-700 dark:text-[#d9e38c] border-l border-stone-200 dark:border-white/10 select-none">
-              {{ email_suffix }}
-            </span>
           </div>
           <p class="text-[11px] text-stone-500 dark:text-[#a69f9a]">
-            Address preview: <span id="reg-email-preview" class="font-mono text-amber-700 dark:text-[#d9e38c]">username{{ email_suffix }}</span>
+            New sign-ups start as <span class="font-semibold">User</span>. Only an Admin can grant Admin access.
           </p>
         </div>
 
@@ -280,7 +278,7 @@
           id="register-submit"
           class="cta-pill w-full py-2.5 px-5 rounded-full text-sm font-semibold shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60"
         >
-          <span>Create Internal Account</span>
+          <span>Create Account</span>
           <i data-lucide="sparkles" class="w-4 h-4"></i>
         </button>
       </form>
@@ -288,7 +286,7 @@
   </main>
 
   <footer class="max-w-6xl w-full mx-auto text-center text-xs text-stone-500 dark:text-[#7e7874]">
-    {{ app_name }} &middot; Closed-Loop Internal Workspace &middot; All messages stay strictly inside your internal database
+    {{ app_name }} &middot; Closed-Loop Internal Mail &amp; Real-Time Team Chat
   </footer>
 </div>
 {% endblock %}
@@ -297,7 +295,7 @@
 <script>
   window.AUTH_CONFIG = {
     mode: "{{ mode }}",
-    emailSuffix: "{{ email_suffix }}"
+    emailDomain: "{{ email_domain }}"
   };
 </script>
 <script src="/static/js/auth.js"></script>

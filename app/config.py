@@ -5,7 +5,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     APP_NAME: str = "2B Innovations"
     WORKSPACE_BRAND: str = "ToBe Innovations"
-    INTERNAL_EMAIL_SUFFIX: str = ".tob@tobe.internal"
+    EMAIL_DOMAIN: str = "@gmail.com"
+    ADMIN_EMAIL: str = "ranaanshit3@gmail.com"
+    ADMIN_DEFAULT_PASSWORD: str = "Password@123"
     SECRET_KEY: str = "dev-secret-change-this-in-production-2b-innovations-9f4e2c1a"
     DATABASE_URL: str = "sqlite:///./data/tobe_portal.db"
     COOKIE_NAME: str = "tobe_session"

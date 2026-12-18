@@ -1,7 +1,6 @@
 (function () {
-  const cfg = window.AUTH_CONFIG || { mode: "login", emailSuffix: ".tob@tobe.internal" };
+  const cfg = window.AUTH_CONFIG || { mode: "login", emailDomain: "@gmail.com" };
   let activeMode = cfg.mode === "register" ? "register" : "login";
-  let usernameTouched = false;
 
   const loginForm = document.getElementById("login-form");
   const registerForm = document.getElementById("register-form");
@@ -45,11 +44,11 @@
       const isCurrent = btn.dataset.authTab === mode;
       btn.classList.toggle("bg-white", isCurrent);
       btn.classList.toggle("dark:bg-white/10", isCurrent);
-      btn.classList.toggle("text-slate-900", isCurrent);
+      btn.classList.toggle("text-stone-900", isCurrent);
       btn.classList.toggle("dark:text-white", isCurrent);
       btn.classList.toggle("shadow-sm", isCurrent);
-      btn.classList.toggle("text-slate-500", !isCurrent);
-      btn.classList.toggle("dark:text-slate-400", !isCurrent);
+      btn.classList.toggle("text-stone-500", !isCurrent);
+      btn.classList.toggle("dark:text-stone-400", !isCurrent);
     });
     loginForm.classList.toggle("hidden", mode !== "login");
     registerForm.classList.toggle("hidden", mode !== "register");
@@ -68,7 +67,6 @@
     refreshIcons();
   });
 
-  // Password visibility toggles
   document.querySelectorAll("[data-toggle-password]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const input = document.getElementById(btn.dataset.togglePassword);
@@ -77,7 +75,6 @@
     });
   });
 
-  // Demo quick fill
   document.querySelectorAll("[data-demo-fill]").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.getElementById("login-email").value = btn.dataset.demoFill;
@@ -86,48 +83,12 @@
     });
   });
 
-  // Role preset chips
   document.querySelectorAll("[data-role-chip]").forEach((chip) => {
     chip.addEventListener("click", () => {
       document.getElementById("reg-role").value = chip.dataset.roleChip;
     });
   });
 
-  // Auto-suggest username from full name & live preview
-  const fullNameInput = document.getElementById("reg-fullname");
-  const usernameInput = document.getElementById("reg-username");
-  const emailPreview = document.getElementById("reg-email-preview");
-
-  function sanitizeSlug(raw) {
-    return raw
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, "")
-      .replace(/\.{2,}/g, ".")
-      .replace(/^\.+/, "");
-  }
-
-  function updateEmailPreview() {
-    const val = sanitizeSlug(usernameInput.value.trim());
-    emailPreview.textContent = (val || "username") + cfg.emailSuffix;
-  }
-
-  usernameInput?.addEventListener("input", () => {
-    usernameTouched = true;
-    const cleaned = sanitizeSlug(usernameInput.value);
-    if (cleaned !== usernameInput.value) {
-      usernameInput.value = cleaned;
-    }
-    updateEmailPreview();
-  });
-
-  fullNameInput?.addEventListener("input", () => {
-    if (usernameTouched) return;
-    const first = fullNameInput.value.trim().split(/\s+/)[0] || "";
-    usernameInput.value = sanitizeSlug(first);
-    updateEmailPreview();
-  });
-
-  // Password strength meter
   const regPassword = document.getElementById("reg-password");
   const strengthBar = document.getElementById("reg-strength-bar");
   regPassword?.addEventListener("input", () => {
@@ -160,12 +121,12 @@
     e.preventDefault();
     hideAlert();
     const submitBtn = document.getElementById("login-submit");
-    const internal_email = document.getElementById("login-email").value.trim();
+    const email = document.getElementById("login-email").value.trim().toLowerCase();
     const password = document.getElementById("login-password").value;
     const remember_me = document.getElementById("login-remember").checked;
 
-    if (!internal_email || !password) {
-      showAlert("Please enter both your internal email and password.");
+    if (!email || !password) {
+      showAlert("Please enter both your Gmail address and password.");
       return;
     }
 
@@ -174,7 +135,7 @@
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ internal_email, password, remember_me }),
+        body: JSON.stringify({ email, password, remember_me }),
       });
       if (!res.ok) {
         showAlert(await extractError(res));
@@ -195,12 +156,16 @@
     const submitBtn = document.getElementById("register-submit");
     const full_name = document.getElementById("reg-fullname").value.trim();
     const role = document.getElementById("reg-role").value.trim();
-    const username = document.getElementById("reg-username").value.trim();
+    const email = document.getElementById("reg-email").value.trim().toLowerCase();
     const password = document.getElementById("reg-password").value;
     const remember_me = document.getElementById("reg-remember").checked;
 
-    if (!full_name || !role || !username || password.length < 6) {
+    if (!full_name || !role || !email || password.length < 6) {
       showAlert("Please fill all fields and use a password of at least 6 characters.");
+      return;
+    }
+    if (!email.endsWith(cfg.emailDomain)) {
+      showAlert(`Please register using a valid ${cfg.emailDomain} address.`);
       return;
     }
 
@@ -209,13 +174,13 @@
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ full_name, role, username, password, remember_me }),
+        body: JSON.stringify({ full_name, role, email, password, remember_me }),
       });
       if (!res.ok) {
         showAlert(await extractError(res));
         return;
       }
-      showAlert("Account created! Opening your internal mailbox...", "success");
+      showAlert("Account created! Opening your workspace...", "success");
       window.location.href = "/";
     } catch {
       showAlert("Network error. Please verify the server is running.");

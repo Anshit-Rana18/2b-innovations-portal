@@ -4,7 +4,8 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import Email, EmailMailboxState, User, utc_now
+from app.models import ChatMember, ChatMessage, Email, EmailMailboxState, User, utc_now
+from app.realtime import manager
 from app.sanitizer import html_to_plain_text, make_snippet, sanitize_email_html
 from app.schemas import (
     EmailCategory,
@@ -129,6 +130,19 @@ def get_stats(
         for e in sent_reports_week
     )
 
+    chat_unread_count = 0
+    memberships = db.query(ChatMember).filter(ChatMember.user_id == current_user.id).all()
+    for m in memberships:
+        chat_unread_count += (
+            db.query(ChatMessage)
+            .filter(
+                ChatMessage.room_id == m.room_id,
+                ChatMessage.id > m.last_read_message_id,
+                ChatMessage.sender_id != current_user.id,
+            )
+            .count()
+        )
+
     return StatsOut(
         unread_count=unread_count,
         inbox_count=len(inbox_states),
@@ -139,6 +153,7 @@ def get_stats(
         reports_this_week=len(sent_reports_week),
         morning_sent_today=morning_sent_today,
         eod_sent_today=eod_sent_today,
+        chat_unread_count=chat_unread_count,
     )
 
 
@@ -229,7 +244,6 @@ def get_email_detail(
     selected_state = _dedupe_states(states)[0]
     email = selected_state.email
 
-    # Gather direct parent chain + direct replies accessible to this user
     thread_emails: list[Email] = []
     if email.parent_id:
         parent_states = (
@@ -252,7 +266,7 @@ def get_email_detail(
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=EmailItemOut)
-def send_email(
+async def send_email(
     payload: SendEmailRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -263,7 +277,7 @@ def send_email(
     if missing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown internal colleague email(s): {', '.join(missing)}",
+            detail=f"Unknown registered colleague Gmail(s): {', '.join(missing)}",
         )
 
     clean_html = sanitize_email_html(payload.body_html)
@@ -314,34 +328,47 @@ def send_email(
     )
     db.add(sender_state)
 
+    recipient_states: list[tuple[int, EmailMailboxState]] = []
     for addr in payload.recipient_emails:
         recipient_user = user_map[addr]
-        db.add(
-            EmailMailboxState(
-                email_id=email.id,
-                user_id=recipient_user.id,
-                mailbox_role="to",
-                is_read=False,
-                is_starred=False,
-                is_deleted=False,
-            )
+        st = EmailMailboxState(
+            email_id=email.id,
+            user_id=recipient_user.id,
+            mailbox_role="to",
+            is_read=False,
+            is_starred=False,
+            is_deleted=False,
         )
+        db.add(st)
+        recipient_states.append((recipient_user.id, st))
 
     for addr in cc_filtered:
         cc_user = user_map[addr]
-        db.add(
-            EmailMailboxState(
-                email_id=email.id,
-                user_id=cc_user.id,
-                mailbox_role="cc",
-                is_read=False,
-                is_starred=False,
-                is_deleted=False,
-            )
+        st = EmailMailboxState(
+            email_id=email.id,
+            user_id=cc_user.id,
+            mailbox_role="cc",
+            is_read=False,
+            is_starred=False,
+            is_deleted=False,
         )
+        db.add(st)
+        recipient_states.append((cc_user.id, st))
 
     db.commit()
     db.refresh(email)
+
+    # Real-time WebSocket push to every recipient & CC without page refresh
+    for recipient_uid, rec_state in recipient_states:
+        serialized_for_rec = _serialize_email(email, rec_state, user_map).model_dump(mode="json")
+        await manager.send_to_users(
+            [recipient_uid],
+            {
+                "type": "new_email",
+                "email": serialized_for_rec,
+            },
+        )
+
     return _serialize_email(email, sender_state, user_map)
 
 
@@ -375,7 +402,6 @@ def update_email_state(
         st.updated_at = now
         db.add(st)
 
-    # Mirror recipient flags on primary Email row when recipient updates it
     email = states[0].email
     if any(s.mailbox_role in ("to", "cc") for s in states):
         if payload.is_read is not None:

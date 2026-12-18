@@ -41,22 +41,21 @@ def register(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    settings = get_settings()
-    internal_email = f"{payload.username}{settings.INTERNAL_EMAIL_SUFFIX}"
-
-    existing = db.query(User).filter(User.internal_email == internal_email).first()
+    existing = db.query(User).filter(User.internal_email == payload.email).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"The internal email {internal_email} is already registered.",
+            detail=f"The Gmail account {payload.email} is already registered.",
         )
 
+    # Self-registration always creates a regular user; only existing admins can create admins.
     user = User(
         full_name=payload.full_name,
-        internal_email=internal_email,
+        internal_email=payload.email,
         password_hash=hash_password(payload.password),
         role=payload.role,
-        avatar_color=pick_avatar_color(internal_email),
+        is_admin=False,
+        avatar_color=pick_avatar_color(payload.email),
     )
     db.add(user)
     db.commit()
@@ -73,16 +72,11 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    settings = get_settings()
-    email = payload.internal_email
-    if "@" not in email:
-        email = f"{email}{settings.INTERNAL_EMAIL_SUFFIX}"
-
-    user = db.query(User).filter(User.internal_email == email).first()
+    user = db.query(User).filter(User.internal_email == payload.email).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid internal email or password.",
+            detail="Invalid Gmail address or password.",
         )
 
     token = create_access_token(user.id, user.internal_email, payload.remember_me)

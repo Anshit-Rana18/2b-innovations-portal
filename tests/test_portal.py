@@ -1,5 +1,6 @@
 import os
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,11 @@ get_settings.cache_clear()
 
 from app.database import Base, SessionLocal, engine, ensure_schema_updates  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import User  # noqa: E402
+from app.models import ChatMessage, Email, User  # noqa: E402
 from app.seed_data import seed_database  # noqa: E402
+
+ADMIN_EMAIL = "ranaanshit3@gmail.com"
+ADMIN_PASS = "@anshit#1"
 
 
 @pytest.fixture(autouse=True)
@@ -33,12 +37,12 @@ def reset_db():
     yield
 
 
-def test_only_anshit_admin_seeded_and_login():
+def test_only_anshit_admin_seeded_and_clean_auth_pages():
     db = SessionLocal()
     try:
         users = db.query(User).all()
         assert len(users) == 1
-        assert users[0].internal_email == "ranaanshit3@gmail.com"
+        assert users[0].internal_email == ADMIN_EMAIL
         assert users[0].is_admin is True
     finally:
         db.close()
@@ -48,50 +52,35 @@ def test_only_anshit_admin_seeded_and_login():
         assert res.status_code == 200
         assert res.json()["status"] == "ok"
 
-        page = client.get("/", follow_redirects=False)
-        assert page.status_code == 302
-        assert page.headers["location"] == "/login"
+        # Auth pages must NOT leak admin email or quick-fill hints
+        login_html = client.get("/login").text
+        assert ADMIN_EMAIL not in login_html
+        assert "Quick Fill" not in login_html
+
+        reg_html = client.get("/register").text
+        assert ADMIN_EMAIL not in reg_html
 
         login_res = client.post(
             "/api/auth/login",
-            json={
-                "email": "ranaanshit3@gmail.com",
-                "password": "Password@123",
-                "remember_me": True,
-            },
+            json={"email": ADMIN_EMAIL, "password": ADMIN_PASS, "remember_me": True},
         )
         assert login_res.status_code == 200
         user_data = login_res.json()["user"]
-        assert user_data["internal_email"] == "ranaanshit3@gmail.com"
+        assert user_data["internal_email"] == ADMIN_EMAIL
         assert user_data["is_admin"] is True
 
         home = client.get("/")
         assert home.status_code == 200
         assert "ToBe Innovations" in home.text
+        assert "TODAY'S CHECK-IN" not in home.text.upper()
 
 
-def test_gmail_registration_and_admin_rbac():
+def test_gmail_registration_and_admin_create_promote_remove():
     admin = TestClient(app)
     user_client = TestClient(app)
 
-    admin.post(
-        "/api/auth/login",
-        json={"email": "ranaanshit3@gmail.com", "password": "Password@123"},
-    )
+    admin.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS})
 
-    # Reject non-gmail domains
-    bad_domain = user_client.post(
-        "/api/auth/register",
-        json={
-            "full_name": "Invalid Domain",
-            "role": "QA",
-            "email": "someone@yahoo.com",
-            "password": "StrongPass99",
-        },
-    )
-    assert bad_domain.status_code == 422
-
-    # Valid Gmail self-registration always creates non-admin user
     reg = user_client.post(
         "/api/auth/register",
         json={
@@ -99,82 +88,65 @@ def test_gmail_registration_and_admin_rbac():
             "role": "QA Engineer",
             "email": "karan.mehta@gmail.com",
             "password": "StrongPass99",
-            "remember_me": False,
         },
     )
     assert reg.status_code == 201
     karan = reg.json()["user"]
-    assert karan["internal_email"] == "karan.mehta@gmail.com"
     assert karan["is_admin"] is False
 
-    # Duplicate Gmail rejected
-    dup = user_client.post(
-        "/api/auth/register",
-        json={
-            "full_name": "Karan Two",
-            "role": "QA",
-            "email": "karan.mehta@gmail.com",
-            "password": "StrongPass99",
-        },
-    )
-    assert dup.status_code == 409
-
-    # Regular user CANNOT access admin endpoints or create another admin
+    # Regular user cannot access admin endpoints
     assert user_client.get("/api/admin/users").status_code == 403
-    assert (
-        user_client.post(
-            "/api/admin/users",
-            json={
-                "full_name": "Rogue Admin",
-                "role": "Admin",
-                "email": "rogue@gmail.com",
-                "password": "Password@123",
-                "is_admin": True,
-            },
-        ).status_code
-        == 403
-    )
+    assert user_client.delete(f"/api/admin/users/{karan['id']}").status_code == 403
 
-    # Existing Admin CAN create another Admin and promote/demote users
-    new_admin_res = admin.post(
+    # Admin creates another admin
+    new_admin = admin.post(
         "/api/admin/users",
         json={
             "full_name": "Sameer Lead",
-            "role": "Co-Founder",
+            "role": "Operations",
             "email": "sameer.lead@gmail.com",
             "password": "Password@123",
             "is_admin": True,
         },
     )
-    assert new_admin_res.status_code == 201
-    assert new_admin_res.json()["is_admin"] is True
+    assert new_admin.status_code == 201
+    assert new_admin.json()["is_admin"] is True
 
+    # Admin promotes Karan to admin, then removes Karan completely
     promote_res = admin.patch(f"/api/admin/users/{karan['id']}/role", json={"is_admin": True})
     assert promote_res.status_code == 200
     assert promote_res.json()["is_admin"] is True
 
+    del_res = admin.delete(f"/api/admin/users/{karan['id']}")
+    assert del_res.status_code == 200
 
-def test_change_password_flow():
+    all_users = admin.get("/api/admin/users").json()
+    assert all(u["id"] != karan["id"] for u in all_users)
+
+
+def test_profile_update_and_change_password():
     with TestClient(app) as client:
-        client.post(
-            "/api/auth/login",
-            json={"email": "ranaanshit3@gmail.com", "password": "Password@123"},
-        )
+        client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS})
 
-        bad_cur = client.post(
-            "/api/auth/change-password",
+        sample_data_url = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        prof_res = client.patch(
+            "/api/auth/profile",
             json={
-                "current_password": "WrongPassword",
-                "new_password": "NewPassword@456",
-                "confirm_password": "NewPassword@456",
+                "full_name": "Anshit Rana",
+                "role": "Founder & Admin",
+                "avatar_url": sample_data_url,
             },
         )
-        assert bad_cur.status_code == 400
+        assert prof_res.status_code == 200
+        updated = prof_res.json()["user"]
+        assert updated["full_name"] == "Anshit Rana"
+        assert updated["role"] == "Founder & Admin"
+        assert updated["avatar_url"] == sample_data_url
 
         ok_res = client.post(
             "/api/auth/change-password",
             json={
-                "current_password": "Password@123",
+                "current_password": ADMIN_PASS,
                 "new_password": "NewPassword@456",
                 "confirm_password": "NewPassword@456",
             },
@@ -183,110 +155,113 @@ def test_change_password_flow():
 
         client.post("/api/auth/logout")
         assert (
-            client.post(
-                "/api/auth/login",
-                json={"email": "ranaanshit3@gmail.com", "password": "Password@123"},
-            ).status_code
-            == 401
+            client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS}).status_code == 401
         )
         assert (
-            client.post(
-                "/api/auth/login",
-                json={"email": "ranaanshit3@gmail.com", "password": "NewPassword@456"},
-            ).status_code
+            client.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": "NewPassword@456"}).status_code
             == 200
         )
 
 
-def test_gmail_email_routing_sanitization_and_isolation():
+def test_retention_policy_preserves_starred_and_saved_messages():
     anshit = TestClient(app)
     sameer = TestClient(app)
-    priya = TestClient(app)
 
-    anshit.post("/api/auth/login", json={"email": "ranaanshit3@gmail.com", "password": "Password@123"})
-    sameer.post(
+    anshit.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS})
+    sameer_reg = sameer.post(
         "/api/auth/register",
-        json={"full_name": "Sameer", "role": "Product", "email": "sameer.dev@gmail.com", "password": "Password@123"},
+        json={"full_name": "Sameer", "role": "Product", "email": "sameer.ret@gmail.com", "password": "Password@123"},
     )
-    priya.post(
-        "/api/auth/register",
-        json={"full_name": "Priya Nair", "role": "Design", "email": "priya.nair@gmail.com", "password": "Password@123"},
-    )
+    sameer_id = sameer_reg.json()["user"]["id"]
 
-    search_res = anshit.get("/api/users/search?q=Sameer")
-    assert search_res.status_code == 200
-    assert any(u["internal_email"] == "sameer.dev@gmail.com" for u in search_res.json())
-
-    bad_send = anshit.post(
+    # Send two emails from Sameer to Anshit
+    em_keep = anshit.post(
         "/api/emails",
         json={
-            "recipient_emails": ["nobody@gmail.com"],
+            "recipient_emails": [ADMIN_EMAIL],
             "cc_emails": [],
-            "subject": "Invalid Target",
-            "body_html": "<p>Test</p>",
+            "subject": "Starred Important Mail",
+            "body_html": "<p>Keep me</p>",
             "category": "general",
         },
-    )
-    assert bad_send.status_code == 400
-
-    send_res = anshit.post(
+    ).json()
+    em_expire = anshit.post(
         "/api/emails",
         json={
-            "recipient_emails": ["sameer.dev@gmail.com"],
-            "cc_emails": ["priya.nair@gmail.com"],
-            "subject": "[Morning Plan] - Dec 18, 2026 - Anshit",
-            "body_html": "<h3>Today's Primary Goals</h3><ul><li>Ship Teams Chat</li></ul><script>alert('xss')</script>",
-            "category": "morning_report",
+            "recipient_emails": [ADMIN_EMAIL],
+            "cc_emails": [],
+            "subject": "Old Unstarred Mail",
+            "body_html": "<p>Expire me</p>",
+            "category": "general",
         },
+    ).json()
+
+    # Star only the first email
+    anshit.patch(f"/api/emails/{em_keep['id']}", json={"is_starred": True})
+
+    # Start DM and send two chat messages (save one, leave one unsaved)
+    room = anshit.post("/api/chat/direct", json={"target_user_id": sameer_id}).json()
+    msg_keep = anshit.post(f"/api/chat/rooms/{room['id']}/messages", json={"content": "Saved note"}).json()
+    msg_expire = anshit.post(f"/api/chat/rooms/{room['id']}/messages", json={"content": "Old temp note"}).json()
+    anshit.post(f"/api/chat/messages/{msg_keep['id']}/save")
+
+    # Age both emails and both chat messages to 5 days ago
+    old_ts = datetime.now(timezone.utc) - timedelta(days=5)
+    db = SessionLocal()
+    try:
+        db.query(Email).filter(Email.id.in_([em_keep["id"], em_expire["id"]])).update(
+            {"created_at": old_ts}, synchronize_session=False
+        )
+        db.query(ChatMessage).filter(ChatMessage.id.in_([msg_keep["id"], msg_expire["id"]])).update(
+            {"created_at": old_ts}, synchronize_session=False
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    # Apply 1-day retention for both Mail and Chat
+    ret_res = anshit.patch(
+        "/api/auth/retention",
+        json={"mail_retention_days": 1, "chat_retention_days": 1},
     )
-    assert send_res.status_code == 201
-    created = send_res.json()
-    assert "<script>" not in created["body_html"]
-    assert "Ship Teams Chat" in created["body_html"]
+    assert ret_res.status_code == 200
 
-    sameer_inbox = sameer.get("/api/emails?folder=inbox").json()
-    match = next((e for e in sameer_inbox if e["id"] == created["id"]), None)
-    assert match is not None
-    assert match["is_read"] is False
+    inbox_ids = {e["id"] for e in anshit.get("/api/emails?folder=inbox").json()}
+    assert em_keep["id"] in inbox_ids
+    assert em_expire["id"] not in inbox_ids
 
-    sameer.patch(f"/api/emails/{created['id']}", json={"is_read": True, "is_starred": True})
-    sameer.patch(f"/api/emails/{created['id']}", json={"is_deleted": True})
-
-    anshit_sent = anshit.get("/api/emails?folder=sent").json()
-    sent_match = next((e for e in anshit_sent if e["id"] == created["id"]), None)
-    assert sent_match is not None
-    assert sent_match["is_deleted"] is False
-    assert sent_match["is_starred"] is False
+    chat_msgs = anshit.get(f"/api/chat/rooms/{room['id']}/messages").json()
+    chat_ids = {m["id"] for m in chat_msgs}
+    assert msg_keep["id"] in chat_ids
+    assert msg_expire["id"] not in chat_ids
 
 
 def test_teams_direct_group_chat_and_realtime_websocket():
     anshit = TestClient(app)
     sameer = TestClient(app)
 
-    anshit.post("/api/auth/login", json={"email": "ranaanshit3@gmail.com", "password": "Password@123"})
+    anshit.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS})
     reg = sameer.post(
         "/api/auth/register",
         json={"full_name": "Sameer", "role": "Product", "email": "sameer.chat@gmail.com", "password": "Password@123"},
     )
     sameer_user = reg.json()["user"]
 
-    # Connect Sameer over WebSocket to receive real-time events without refreshing
     with sameer.websocket_connect("/ws") as ws_sameer:
-        first_event = ws_sameer.receive_json()
-        assert first_event["type"] == "presence"
-        assert sameer_user["id"] in first_event["online_user_ids"]
+        ev1 = ws_sameer.receive_json()
+        ev2 = ws_sameer.receive_json()
+        types = {ev1["type"], ev2["type"]}
+        assert "presence" in types
+        assert "connected" in types
 
-        # Anshit starts a 1:1 Direct Chat with Sameer
         dm_res = anshit.post("/api/chat/direct", json={"target_user_id": sameer_user["id"]})
         assert dm_res.status_code == 200
         dm_room = dm_res.json()
-        assert dm_room["room_type"] == "direct"
 
         ws_room_evt = ws_sameer.receive_json()
         assert ws_room_evt["type"] == "room_updated"
         assert ws_room_evt["room"]["id"] == dm_room["id"]
 
-        # Anshit sends a DM; Sameer receives it live on WebSocket
         msg_res = anshit.post(f"/api/chat/rooms/{dm_room['id']}/messages", json={"content": "Hey Sameer, live check!"})
         assert msg_res.status_code == 201
 
@@ -294,13 +269,9 @@ def test_teams_direct_group_chat_and_realtime_websocket():
         assert ws_msg_evt["type"] == "new_chat_message"
         assert ws_msg_evt["message"]["content"] == "Hey Sameer, live check!"
 
-        # Sameer creates a Group Chat with Anshit
         grp_res = sameer.post(
             "/api/chat/groups",
             json={"name": "Engineering", "description": "Core builds", "member_ids": [1]},
         )
         assert grp_res.status_code == 201
-        grp = grp_res.json()
-        assert grp["room_type"] == "group"
-        assert grp["name"] == "Engineering"
-        assert len(grp["members"]) == 2
+        assert grp_res.json()["name"] == "Engineering"

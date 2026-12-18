@@ -3,9 +3,11 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models import (
+    ChatHiddenMessage,
     ChatMember,
     ChatMessage,
     ChatRoom,
+    ChatSavedMessage,
     Email,
     EmailMailboxState,
     User,
@@ -32,7 +34,6 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
     admin_email = seed_users[0]["internal_email"]
 
     if not force and db.query(User).count() > 0:
-        # Ensure configured primary admin exists and has is_admin=True if upgrading from v1
         existing_admin = db.query(User).filter(User.internal_email == admin_email).first()
         if existing_admin and not existing_admin.is_admin:
             existing_admin.is_admin = True
@@ -41,6 +42,8 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
         return {"users_created": 0, "emails_created": 0}
 
     if force:
+        db.query(ChatSavedMessage).delete()
+        db.query(ChatHiddenMessage).delete()
         db.query(ChatMessage).delete()
         db.query(ChatMember).delete()
         db.query(ChatRoom).delete()
@@ -67,13 +70,12 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
     admin = users_by_email[admin_email]
 
     welcome_html = sanitize_email_html(f"""
-        <h3>2B Innovations Internal Mail &amp; Team Chat Ready</h3>
+        <h3>2B Innovations Internal Chat &amp; Mail Portal</h3>
         <p>Welcome <strong>{admin.full_name}</strong>! You are signed in as the workspace <strong>Admin</strong> (<code>{admin.internal_email}</code>).</p>
         <ul>
-            <li><strong>Gmail Sign-In &amp; Mail:</strong> Colleagues sign up at <code>/register</code> using their <code>@gmail.com</code> address and receive internal mail &amp; daily reports directly at that address.</li>
-            <li><strong>Admin Controls:</strong> Only an Admin can create another Admin or promote users from the <strong>Admin</strong> panel in the sidebar.</li>
-            <li><strong>Real-Time Team Chat:</strong> Switch to <strong>Team Chat</strong> in the left sidebar to create groups, message teammates 1:1, and receive live notifications with zero page refresh.</li>
-            <li><strong>Security Tip:</strong> Click <strong>Password</strong> in the bottom-left sidebar to update your default password right away.</li>
+            <li><strong>Chat &amp; Groups:</strong> Open <strong>Chat</strong> in the sidebar to message teammates 1:1 or create group channels.</li>
+            <li><strong>Internal Mail:</strong> Use <strong>Compose / Report</strong> to send emails or Morning/EOD reports to colleagues' Gmail addresses.</li>
+            <li><strong>Retention &amp; Saved Messages:</strong> Configure 1-day or 30-day auto-deletion in <strong>Settings</strong>. Starred emails and saved chat messages stay protected.</li>
         </ul>
     """)
     welcome_text = html_to_plain_text(welcome_html)
@@ -82,7 +84,7 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
         sender_id=admin.id,
         recipient_email=admin.internal_email,
         cc_emails="",
-        subject="Welcome to 2B Innovations — Mail & Team Chat Ready",
+        subject="Welcome to 2B Innovations — Admin Workspace Ready",
         body_html=welcome_html,
         body_text=welcome_text,
         category="general",
@@ -117,10 +119,9 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
         )
     )
 
-    # Create a starter Team Channel
     general_room = ChatRoom(
         name="2B General",
-        description="Company-wide announcements & quick updates",
+        description="Company-wide announcements & updates",
         room_type="group",
         created_by=admin.id,
         created_at=now,
@@ -132,7 +133,7 @@ def seed_database(db: Session, force: bool = False) -> dict[str, int]:
     starter_msg = ChatMessage(
         room_id=general_room.id,
         sender_id=admin.id,
-        content="Welcome to 2B Innovations Team Chat! Create groups or start a direct message anytime.",
+        content="Welcome to 2B Innovations Chat! Click any colleague to start a direct chat or create a group.",
         created_at=now,
     )
     db.add(starter_msg)

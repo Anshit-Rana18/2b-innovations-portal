@@ -38,7 +38,7 @@ Open **http://localhost:8000**.
 
 **Initial Admin Account:**
 - **Email:** `ranaanshit3@gmail.com`
-- **Default Password:** `Password@123` *(change it immediately via **Password** in the bottom-left sidebar)*
+- **Default Password:** `@anshit#1` *(change it anytime via **Settings** in the bottom-left sidebar)*
 
 ---
 

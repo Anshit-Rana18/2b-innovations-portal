@@ -15,6 +15,8 @@ services:
         value: "@gmail.com"
       - key: ADMIN_EMAIL
         value: ranaanshit3@gmail.com
+      - key: ADMIN_DEFAULT_PASSWORD
+        value: "@anshit#1"
       - key: COOKIE_SECURE
         value: "true"
       - key: AUTO_SEED_ON_EMPTY

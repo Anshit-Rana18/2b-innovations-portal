@@ -4,10 +4,14 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.database import get_db
 from app.models import User
+from app.realtime import manager
+from app.retention import apply_retention_for_user
 from app.schemas import (
     ChangePasswordRequest,
     LoginRequest,
+    ProfileUpdateRequest,
     RegisterRequest,
+    RetentionSettingsRequest,
     UserPublic,
 )
 from app.security import (
@@ -36,7 +40,7 @@ def _set_auth_cookie(response: Response, token: str, remember_me: bool) -> None:
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(
+async def register(
     payload: RegisterRequest,
     response: Response,
     db: Session = Depends(get_db),
@@ -48,7 +52,6 @@ def register(
             detail=f"The Gmail account {payload.email} is already registered.",
         )
 
-    # Self-registration always creates a regular user; only existing admins can create admins.
     user = User(
         full_name=payload.full_name,
         internal_email=payload.email,
@@ -63,7 +66,10 @@ def register(
 
     token = create_access_token(user.id, user.internal_email, payload.remember_me)
     _set_auth_cookie(response, token, payload.remember_me)
-    return {"user": UserPublic.model_validate(user)}
+
+    user_out = UserPublic.model_validate(user)
+    await manager.broadcast_all({"type": "directory_updated", "user": user_out.model_dump(mode="json")})
+    return {"user": user_out}
 
 
 @router.post("/login")
@@ -79,6 +85,7 @@ def login(
             detail="Invalid Gmail address or password.",
         )
 
+    apply_retention_for_user(db, user)
     token = create_access_token(user.id, user.internal_email, payload.remember_me)
     _set_auth_cookie(response, token, payload.remember_me)
     return {"user": UserPublic.model_validate(user)}
@@ -94,6 +101,41 @@ def logout(response: Response):
 @router.get("/me")
 def me(current_user: User = Depends(get_current_user)):
     return {"user": UserPublic.model_validate(current_user)}
+
+
+@router.patch("/profile")
+async def update_profile(
+    payload: ProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    current_user.full_name = payload.full_name
+    current_user.role = payload.role
+    if "avatar_url" in payload.model_fields_set:
+        current_user.avatar_url = payload.avatar_url
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
+
+    user_out = UserPublic.model_validate(current_user)
+    await manager.broadcast_all({"type": "directory_updated", "user": user_out.model_dump(mode="json")})
+    return {"user": user_out}
+
+
+@router.patch("/retention")
+def update_retention_settings(
+    payload: RetentionSettingsRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    current_user.mail_retention_days = payload.mail_retention_days
+    current_user.chat_retention_days = payload.chat_retention_days
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
+
+    cleanup = apply_retention_for_user(db, current_user)
+    return {"user": UserPublic.model_validate(current_user), "cleanup": cleanup}
 
 
 @router.post("/change-password")

@@ -46,9 +46,20 @@ def ensure_schema_updates() -> None:
     inspector = inspect(engine)
     if inspector.has_table("users"):
         col_names = {col["name"] for col in inspector.get_columns("users")}
+        migrations = []
         if "is_admin" not in col_names:
+            migrations.append("ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE")
+        if "avatar_url" not in col_names:
+            migrations.append("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+        if "mail_retention_days" not in col_names:
+            migrations.append("ALTER TABLE users ADD COLUMN mail_retention_days INTEGER")
+        if "chat_retention_days" not in col_names:
+            migrations.append("ALTER TABLE users ADD COLUMN chat_retention_days INTEGER")
+
+        if migrations:
             with engine.begin() as conn:
-                conn.execute(text("ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE"))
+                for stmt in migrations:
+                    conn.execute(text(stmt))
 
 
 def get_db() -> Generator[Session, None, None]:

@@ -67,6 +67,34 @@ class ChangePasswordRequest(BaseModel):
     confirm_password: str = Field(..., min_length=6, max_length=128)
 
 
+class ProfileUpdateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    role: str = Field(..., min_length=2, max_length=100)
+    avatar_url: str | None = Field(default=None, max_length=700000)
+
+    @field_validator("full_name", "role")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        cleaned = " ".join(v.strip().split())
+        if len(cleaned) < 2:
+            raise ValueError("Must be at least 2 characters")
+        return cleaned
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar_url(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not v.startswith("data:image/"):
+            raise ValueError("Profile image must be a valid uploaded image.")
+        return v
+
+
+class RetentionSettingsRequest(BaseModel):
+    mail_retention_days: Literal[1, 30] | None = None
+    chat_retention_days: Literal[1, 30] | None = None
+
+
 class UserPublic(BaseModel):
     id: int
     full_name: str
@@ -74,6 +102,9 @@ class UserPublic(BaseModel):
     role: str
     is_admin: bool
     avatar_color: str
+    avatar_url: str | None = None
+    mail_retention_days: int | None = None
+    chat_retention_days: int | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -207,6 +238,7 @@ class ChatMessageOut(BaseModel):
     room_id: int
     sender: UserPublic
     content: str
+    is_saved: bool = False
     created_at: datetime
 
 

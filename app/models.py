@@ -27,6 +27,9 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(100), nullable=False, default="Team Member")
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     avatar_color: Mapped[str] = mapped_column(String(32), nullable=False, default="#d97706")
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mail_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    chat_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     sent_emails: Mapped[list["Email"]] = relationship(
@@ -162,3 +165,39 @@ class ChatMessage(Base):
 
     room: Mapped["ChatRoom"] = relationship("ChatRoom", back_populates="messages")
     sender: Mapped["User"] = relationship("User")
+
+
+class ChatSavedMessage(Base):
+    """Per-user starred/saved chat messages that are protected from auto-retention deletion."""
+
+    __tablename__ = "chat_saved_messages"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", name="uq_saved_chat_msg_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ChatHiddenMessage(Base):
+    """Per-user deleted/expired chat messages (auto-retention or manual deletion)."""
+
+    __tablename__ = "chat_hidden_messages"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", name="uq_hidden_chat_msg_user"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    message_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

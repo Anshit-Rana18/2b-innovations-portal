@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import User
+from app.models import ChatRoom, User
+from app.realtime import manager
 from app.schemas import AdminCreateUserRequest, AdminRoleUpdateRequest, UserPublic
 from app.security import get_current_admin, hash_password, pick_avatar_color
 
@@ -19,7 +20,7 @@ def list_all_users(
 
 
 @router.post("/users", status_code=status.HTTP_201_CREATED, response_model=UserPublic)
-def create_user_by_admin(
+async def create_user_by_admin(
     payload: AdminCreateUserRequest,
     _admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
@@ -42,11 +43,14 @@ def create_user_by_admin(
     db.add(user)
     db.commit()
     db.refresh(user)
-    return UserPublic.model_validate(user)
+
+    user_out = UserPublic.model_validate(user)
+    await manager.broadcast_all({"type": "directory_updated", "user": user_out.model_dump(mode="json")})
+    return user_out
 
 
 @router.patch("/users/{user_id}/role", response_model=UserPublic)
-def update_user_admin_role(
+async def update_user_admin_role(
     user_id: int,
     payload: AdminRoleUpdateRequest,
     admin: User = Depends(get_current_admin),
@@ -68,4 +72,42 @@ def update_user_admin_role(
     db.add(target)
     db.commit()
     db.refresh(target)
-    return UserPublic.model_validate(target)
+
+    user_out = UserPublic.model_validate(target)
+    await manager.broadcast_all({"type": "directory_updated", "user": user_out.model_dump(mode="json")})
+    return user_out
+
+
+@router.delete("/users/{user_id}")
+async def remove_user_by_admin(
+    user_id: int,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    if user_id == admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot remove your own active admin account.",
+        )
+
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    # Clean up direct chat rooms involving the removed user
+    direct_rooms = (
+        db.query(ChatRoom)
+        .filter(ChatRoom.room_type == "direct")
+        .all()
+    )
+    for rm in direct_rooms:
+        if rm.direct_key:
+            parts = rm.direct_key.split(":")
+            if str(user_id) in parts:
+                db.delete(rm)
+
+    db.delete(target)
+    db.commit()
+
+    await manager.broadcast_all({"type": "user_removed", "user_id": user_id})
+    return {"ok": True, "removed_user_id": user_id}

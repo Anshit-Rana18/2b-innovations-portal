@@ -21,9 +21,8 @@ def main() -> None:
             f"Seed complete: {result['users_created']} users created, "
             f"{result['emails_created']} emails created."
         )
-        print("Initial Admin account (default password: Password@123):")
         for u in get_seed_users():
-            print(f"  - {u['full_name']} ({u['role']}): {u['internal_email']}")
+            print(f"  - {u['full_name']} (Admin): {u['internal_email']}")
     finally:
         db.close()
 

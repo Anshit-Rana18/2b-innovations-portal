@@ -27,6 +27,17 @@ async def websocket_endpoint(websocket: WebSocket):
     user_id = user.id
     user_name = user.full_name
     await manager.connect(user_id, websocket)
+    try:
+        await websocket.send_json(
+            {
+                "type": "connected",
+                "user_id": user_id,
+                "online_user_ids": manager.get_online_user_ids(),
+            }
+        )
+    except Exception:
+        await manager.disconnect(user_id, websocket)
+        return
 
     try:
         while True:

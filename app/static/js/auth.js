@@ -17,18 +17,16 @@
       "hidden",
       "animate-shake",
       "bg-rose-500/10",
-      "text-rose-600",
-      "dark:text-rose-300",
+      "text-rose-300",
       "border-rose-500/30",
       "bg-emerald-500/10",
-      "text-emerald-600",
-      "dark:text-emerald-300",
+      "text-emerald-300",
       "border-emerald-500/30"
     );
     if (type === "success") {
-      alertBox.classList.add("bg-emerald-500/10", "text-emerald-600", "dark:text-emerald-300", "border-emerald-500/30");
+      alertBox.classList.add("bg-emerald-500/10", "text-emerald-300", "border-emerald-500/30");
     } else {
-      alertBox.classList.add("bg-rose-500/10", "text-rose-600", "dark:text-rose-300", "border-rose-500/30", "animate-shake");
+      alertBox.classList.add("bg-rose-500/10", "text-rose-300", "border-rose-500/30", "animate-shake");
     }
     alertText.textContent = message;
   }
@@ -42,13 +40,10 @@
     hideAlert();
     tabButtons.forEach((btn) => {
       const isCurrent = btn.dataset.authTab === mode;
-      btn.classList.toggle("bg-white", isCurrent);
-      btn.classList.toggle("dark:bg-white/10", isCurrent);
-      btn.classList.toggle("text-stone-900", isCurrent);
-      btn.classList.toggle("dark:text-white", isCurrent);
+      btn.classList.toggle("bg-white/15", isCurrent);
+      btn.classList.toggle("text-white", isCurrent);
       btn.classList.toggle("shadow-sm", isCurrent);
-      btn.classList.toggle("text-stone-500", !isCurrent);
-      btn.classList.toggle("dark:text-stone-400", !isCurrent);
+      btn.classList.toggle("text-stone-400", !isCurrent);
     });
     loginForm.classList.toggle("hidden", mode !== "login");
     registerForm.classList.toggle("hidden", mode !== "register");
@@ -62,24 +57,11 @@
     btn.addEventListener("click", () => setMode(btn.dataset.authTab));
   });
 
-  document.getElementById("auth-theme-toggle")?.addEventListener("click", () => {
-    window.TobeTheme.toggle();
-    refreshIcons();
-  });
-
   document.querySelectorAll("[data-toggle-password]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const input = document.getElementById(btn.dataset.togglePassword);
       if (!input) return;
       input.type = input.type === "password" ? "text" : "password";
-    });
-  });
-
-  document.querySelectorAll("[data-demo-fill]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById("login-email").value = btn.dataset.demoFill;
-      document.getElementById("login-password").value = "Password@123";
-      hideAlert();
     });
   });
 

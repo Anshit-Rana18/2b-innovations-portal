@@ -4,8 +4,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import ChatMember, ChatMessage, Email, EmailMailboxState, User, utc_now
+from app.models import ChatHiddenMessage, ChatMember, ChatMessage, Email, EmailMailboxState, User, utc_now
 from app.realtime import manager
+from app.retention import apply_retention_for_user
 from app.sanitizer import html_to_plain_text, make_snippet, sanitize_email_html
 from app.schemas import (
     EmailCategory,
@@ -85,6 +86,7 @@ def get_stats(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    apply_retention_for_user(db, current_user)
     states = (
         db.query(EmailMailboxState)
         .options(joinedload(EmailMailboxState.email))
@@ -131,17 +133,22 @@ def get_stats(
     )
 
     chat_unread_count = 0
+    hidden_ids = [
+        row[0]
+        for row in db.query(ChatHiddenMessage.message_id)
+        .filter(ChatHiddenMessage.user_id == current_user.id)
+        .all()
+    ]
     memberships = db.query(ChatMember).filter(ChatMember.user_id == current_user.id).all()
     for m in memberships:
-        chat_unread_count += (
-            db.query(ChatMessage)
-            .filter(
-                ChatMessage.room_id == m.room_id,
-                ChatMessage.id > m.last_read_message_id,
-                ChatMessage.sender_id != current_user.id,
-            )
-            .count()
+        q = db.query(ChatMessage).filter(
+            ChatMessage.room_id == m.room_id,
+            ChatMessage.id > m.last_read_message_id,
+            ChatMessage.sender_id != current_user.id,
         )
+        if hidden_ids:
+            q = q.filter(~ChatMessage.id.in_(hidden_ids))
+        chat_unread_count += q.count()
 
     return StatsOut(
         unread_count=unread_count,

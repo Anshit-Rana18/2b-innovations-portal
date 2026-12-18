@@ -2,8 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
-from app.models import ChatMember, ChatMessage, ChatRoom, User, utc_now
+from app.models import (
+    ChatHiddenMessage,
+    ChatMember,
+    ChatMessage,
+    ChatRoom,
+    ChatSavedMessage,
+    User,
+    utc_now,
+)
 from app.realtime import manager
+from app.retention import apply_retention_for_user
 from app.schemas import (
     ChatMessageOut,
     ChatRoomOut,
@@ -18,14 +27,33 @@ from app.security import get_current_user
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
 
-def _serialize_message(msg: ChatMessage) -> ChatMessageOut:
+def _serialize_message(msg: ChatMessage, saved_ids: set[int] | None = None) -> ChatMessageOut:
     return ChatMessageOut(
         id=msg.id,
         room_id=msg.room_id,
         sender=UserPublic.model_validate(msg.sender),
         content=msg.content,
+        is_saved=(msg.id in saved_ids) if saved_ids is not None else False,
         created_at=msg.created_at,
     )
+
+
+def _hidden_ids_for_user(db: Session, user_id: int) -> set[int]:
+    return {
+        row[0]
+        for row in db.query(ChatHiddenMessage.message_id)
+        .filter(ChatHiddenMessage.user_id == user_id)
+        .all()
+    }
+
+
+def _saved_ids_for_user(db: Session, user_id: int) -> set[int]:
+    return {
+        row[0]
+        for row in db.query(ChatSavedMessage.message_id)
+        .filter(ChatSavedMessage.user_id == user_id)
+        .all()
+    }
 
 
 def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
@@ -35,23 +63,26 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
     viewer_member = next((m for m in room.members if m.user_id == viewer_id), None)
     last_read_id = viewer_member.last_read_message_id if viewer_member else 0
 
-    last_msg = (
+    hidden_ids = _hidden_ids_for_user(db, viewer_id)
+    saved_ids = _saved_ids_for_user(db, viewer_id)
+
+    last_msg_q = (
         db.query(ChatMessage)
         .options(joinedload(ChatMessage.sender))
         .filter(ChatMessage.room_id == room.id)
-        .order_by(ChatMessage.id.desc())
-        .first()
     )
+    if hidden_ids:
+        last_msg_q = last_msg_q.filter(~ChatMessage.id.in_(list(hidden_ids)))
+    last_msg = last_msg_q.order_by(ChatMessage.id.desc()).first()
 
-    unread_count = (
-        db.query(ChatMessage)
-        .filter(
-            ChatMessage.room_id == room.id,
-            ChatMessage.id > last_read_id,
-            ChatMessage.sender_id != viewer_id,
-        )
-        .count()
+    unread_q = db.query(ChatMessage).filter(
+        ChatMessage.room_id == room.id,
+        ChatMessage.id > last_read_id,
+        ChatMessage.sender_id != viewer_id,
     )
+    if hidden_ids:
+        unread_q = unread_q.filter(~ChatMessage.id.in_(list(hidden_ids)))
+    unread_count = unread_q.count()
 
     if room.room_type == "direct":
         other = next((m.user for m in room.members if m.user_id != viewer_id), None)
@@ -68,7 +99,7 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
         room_type=room.room_type,  # type: ignore[arg-type]
         members=member_users,
         unread_count=unread_count,
-        last_message=_serialize_message(last_msg) if last_msg else None,
+        last_message=_serialize_message(last_msg, saved_ids) if last_msg else None,
         updated_at=room.updated_at,
     )
 
@@ -107,6 +138,7 @@ def list_chat_rooms(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    apply_retention_for_user(db, current_user)
     room_ids = [
         row[0]
         for row in db.query(ChatMember.room_id).filter(ChatMember.user_id == current_user.id).all()
@@ -183,8 +215,7 @@ async def create_group_chat(
     if member_ids:
         found = db.query(User.id).filter(User.id.in_(list(member_ids))).all()
         found_ids = {row[0] for row in found}
-        missing = member_ids - found_ids
-        if missing:
+        if member_ids - found_ids:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="One or more selected colleagues do not exist.",
@@ -291,16 +322,21 @@ def list_room_messages(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    apply_retention_for_user(db, current_user)
     _, membership = _get_room_for_member(db, room_id, current_user.id)
 
-    messages = (
+    hidden_ids = _hidden_ids_for_user(db, current_user.id)
+    saved_ids = _saved_ids_for_user(db, current_user.id)
+
+    msg_q = (
         db.query(ChatMessage)
         .options(joinedload(ChatMessage.sender))
         .filter(ChatMessage.room_id == room_id)
-        .order_by(ChatMessage.id.desc())
-        .limit(limit)
-        .all()
     )
+    if hidden_ids:
+        msg_q = msg_q.filter(~ChatMessage.id.in_(list(hidden_ids)))
+
+    messages = msg_q.order_by(ChatMessage.id.desc()).limit(limit).all()
     messages.reverse()
 
     if messages:
@@ -310,7 +346,7 @@ def list_room_messages(
             db.add(membership)
             db.commit()
 
-    return [_serialize_message(m) for m in messages]
+    return [_serialize_message(m, saved_ids) for m in messages]
 
 
 @router.post("/rooms/{room_id}/read")
@@ -365,7 +401,7 @@ async def send_room_message(
         .first()
     )
     assert msg is not None
-    msg_out = _serialize_message(msg)
+    msg_out = _serialize_message(msg, set())
 
     recipient_ids = {m.user_id for m in room.members}
     room_label = room.name if room.room_type == "group" else current_user.full_name
@@ -380,3 +416,80 @@ async def send_room_message(
         },
     )
     return msg_out
+
+
+@router.post("/messages/{message_id}/save")
+def toggle_save_chat_message(
+    message_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    msg = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
+    if not msg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
+    _get_room_for_member(db, msg.room_id, current_user.id)
+
+    existing = (
+        db.query(ChatSavedMessage)
+        .filter(
+            ChatSavedMessage.message_id == message_id,
+            ChatSavedMessage.user_id == current_user.id,
+        )
+        .first()
+    )
+    if existing:
+        db.delete(existing)
+        db.commit()
+        return {"message_id": message_id, "is_saved": False}
+
+    db.add(ChatSavedMessage(message_id=message_id, user_id=current_user.id))
+    db.commit()
+    return {"message_id": message_id, "is_saved": True}
+
+
+@router.delete("/messages/{message_id}")
+async def delete_chat_message(
+    message_id: int,
+    for_everyone: bool = Query(default=False),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    msg = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
+    if not msg:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
+    room, _ = _get_room_for_member(db, msg.room_id, current_user.id)
+
+    if for_everyone and (msg.sender_id == current_user.id or current_user.is_admin):
+        member_ids = [m.user_id for m in room.members]
+        db.delete(msg)
+        db.commit()
+        await manager.send_to_users(
+            member_ids,
+            {"type": "chat_message_deleted", "room_id": room.id, "message_id": message_id},
+        )
+        return {"ok": True, "deleted_for_everyone": True}
+
+    # Manual delete for current user (also removes saved protection)
+    saved = (
+        db.query(ChatSavedMessage)
+        .filter(
+            ChatSavedMessage.message_id == message_id,
+            ChatSavedMessage.user_id == current_user.id,
+        )
+        .first()
+    )
+    if saved:
+        db.delete(saved)
+
+    hidden = (
+        db.query(ChatHiddenMessage)
+        .filter(
+            ChatHiddenMessage.message_id == message_id,
+            ChatHiddenMessage.user_id == current_user.id,
+        )
+        .first()
+    )
+    if not hidden:
+        db.add(ChatHiddenMessage(message_id=message_id, user_id=current_user.id))
+    db.commit()
+    return {"ok": True, "deleted": True}

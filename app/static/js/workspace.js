@@ -1,9 +1,9 @@
 (function () {
-  const currentUser = window.CURRENT_USER;
+  let currentUser = window.CURRENT_USER;
   if (!currentUser) return;
 
   const state = {
-    mode: "mail", // "mail" | "chat"
+    mode: "chat", // Dedicated internal chat first; Mail folders switch seamlessly to "mail"
     folder: "inbox",
     filter: "all",
     search: "",
@@ -15,18 +15,22 @@
     onlineUserIds: new Set([currentUser.id]),
     chat: {
       rooms: [],
-      filter: "all",
+      filter: "all", // all | users | groups
       search: "",
       selectedRoomId: null,
       messages: [],
+      savedOnly: false,
       typingTimers: new Map(),
       lastTypingSentAt: 0,
     },
     ws: {
       socket: null,
-      reconnectDelay: 1000,
+      reconnectDelay: 1500,
       pingInterval: null,
+      fallbackTimer: null,
+      connected: false,
     },
+    profileDraftAvatar: undefined,
     compose: {
       to: [],
       cc: [],
@@ -47,15 +51,15 @@
   const CATEGORY_META = {
     morning_report: {
       label: "Morning Plan",
-      classes: "bg-lime-500/12 text-lime-800 dark:text-[#d9e38c] border-lime-500/25 dark:border-[#d9e38c]/25",
+      classes: "bg-lime-500/12 text-[#d9e38c] border-[#d9e38c]/25",
     },
     eod_report: {
       label: "EOD Report",
-      classes: "bg-amber-500/12 text-amber-800 dark:text-[#fb923c] border-amber-500/25",
+      classes: "bg-amber-500/12 text-[#fb923c] border-amber-500/25",
     },
     general: {
       label: "General",
-      classes: "bg-stone-500/10 text-stone-600 dark:text-[#b6b0ab] border-stone-500/20",
+      classes: "bg-white/[0.06] text-[#b6b0ab] border-white/15",
     },
   };
 
@@ -76,7 +80,7 @@
     const escaped = escapeHtml(text);
     return escaped.replace(
       /(https?:\/\/[^\s<]+)/g,
-      '<a href="$1" target="_blank" rel="noopener noreferrer" class="underline text-amber-600 dark:text-[#d9e38c]">$1</a>'
+      '<a href="$1" target="_blank" rel="noopener noreferrer" class="underline text-[#d9e38c]">$1</a>'
     );
   }
 
@@ -84,6 +88,24 @@
     const parts = (name || "?").trim().split(/\s+/);
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function renderAvatarInner(user) {
+    if (user?.avatar_url) {
+      return `<img src="${escapeHtml(user.avatar_url)}" alt="${escapeHtml(user.full_name)}" class="w-full h-full object-cover" />`;
+    }
+    return escapeHtml(getInitials(user?.full_name || "?"));
+  }
+
+  function applyAvatarElement(el, user) {
+    if (!el || !user) return;
+    if (user.avatar_url) {
+      el.style.backgroundColor = "transparent";
+      el.innerHTML = `<img src="${escapeHtml(user.avatar_url)}" alt="${escapeHtml(user.full_name)}" class="w-full h-full object-cover" />`;
+    } else {
+      el.style.backgroundColor = user.avatar_color || "#d97706";
+      el.textContent = getInitials(user.full_name);
+    }
   }
 
   function formatRelativeTime(iso) {
@@ -126,9 +148,9 @@
     const el = document.createElement("div");
     const colorClass =
       type === "error"
-        ? "border-rose-500/35 bg-rose-950/90 text-rose-100"
+        ? "border-rose-500/35 bg-rose-950/95 text-rose-100"
         : type === "success"
-        ? "border-emerald-500/35 bg-emerald-950/90 text-emerald-100"
+        ? "border-emerald-500/35 bg-emerald-950/95 text-emerald-100"
         : "border-white/15 bg-[#1b1a1b]/95 text-[#f7f5f3]";
     el.className = `pointer-events-auto px-4 py-3 rounded-2xl border text-xs shadow-2xl backdrop-blur-xl animate-fade-slide ${colorClass} ${
       onClick ? "cursor-pointer hover:border-[#d9e38c]/50" : ""
@@ -151,7 +173,7 @@
       el.style.opacity = "0";
       el.style.transition = "opacity 180ms ease";
       setTimeout(() => el.remove(), 200);
-    }, 4500);
+    }, 4200);
   }
 
   function sendBrowserNotification(title, body, onClick) {
@@ -210,7 +232,7 @@
 
     const total = mailUnread + chatUnread;
     const brand = window.APP_CONFIG?.workspaceBrand || "ToBe Innovations";
-    document.title = total > 0 ? `(${total}) ${brand}` : `${brand} — Mail, Team Chat & Daily Reports`;
+    document.title = total > 0 ? `(${total}) ${brand}` : `${brand} — Internal Chat & Mail`;
   }
 
   function setMode(mode) {
@@ -218,62 +240,32 @@
     const isMail = mode === "mail";
 
     document.getElementById("mail-workspace").classList.toggle("hidden", !isMail);
+    document.getElementById("mail-workspace").classList.toggle("flex", isMail);
     document.getElementById("chat-workspace").classList.toggle("hidden", isMail);
     document.getElementById("chat-workspace").classList.toggle("flex", !isMail);
 
-    document.getElementById("sidebar-mail-nav").classList.toggle("hidden", !isMail);
-    document.getElementById("sidebar-chat-nav").classList.toggle("hidden", isMail);
-
-    const mailBtn = document.getElementById("mode-btn-mail");
-    const chatBtn = document.getElementById("mode-btn-chat");
-
-    [
-      [mailBtn, isMail],
-      [chatBtn, !isMail],
-    ].forEach(([btn, active]) => {
-      btn.classList.toggle("bg-white", active);
-      btn.classList.toggle("dark:bg-white/15", active);
-      btn.classList.toggle("text-stone-900", active);
-      btn.classList.toggle("dark:text-white", active);
-      btn.classList.toggle("shadow-sm", active);
-      btn.classList.toggle("text-stone-500", !active);
-      btn.classList.toggle("dark:text-[#a69f9a]", !active);
-    });
+    updateNavStyles();
 
     if (!isMail) {
-      renderChatRoomsList();
-      renderColleaguesDirectory();
+      renderChatLists();
     }
     refreshIcons();
   }
 
   // ==================== USER PROFILE & COLLEAGUES ====================
   function renderUserProfile() {
-    const initials = getInitials(currentUser.full_name);
-    const avatar = document.getElementById("user-avatar");
-    avatar.textContent = initials;
-    avatar.style.backgroundColor = currentUser.avatar_color;
+    applyAvatarElement(document.getElementById("user-avatar"), currentUser);
     document.getElementById("user-fullname").textContent = currentUser.full_name;
     document.getElementById("user-role").textContent = currentUser.role;
     document.getElementById("user-email").textContent = currentUser.internal_email;
-
-    const modalAvatar = document.getElementById("modal-user-avatar");
-    modalAvatar.textContent = initials;
-    modalAvatar.style.backgroundColor = currentUser.avatar_color;
-    document.getElementById("modal-user-name").textContent = currentUser.full_name;
-    document.getElementById("modal-user-role").textContent = currentUser.role + (currentUser.is_admin ? " (Admin)" : "");
-    document.getElementById("modal-user-email").textContent = currentUser.internal_email;
-
-    document.getElementById("cadence-date-label").textContent = new Date().toLocaleDateString([], {
-      month: "short",
-      day: "numeric",
-    });
+    document.getElementById("user-admin-badge").classList.toggle("hidden", !currentUser.is_admin);
+    document.getElementById("admin-nav-wrap").classList.toggle("hidden", !currentUser.is_admin);
   }
 
   async function loadColleagues() {
     state.colleagues = await api("/api/users/search?q=");
     if (state.mode === "chat") {
-      renderColleaguesDirectory();
+      renderChatLists();
     }
   }
 
@@ -298,62 +290,39 @@
     document.getElementById("stat-week-reports").textContent = stats.reports_this_week;
     document.getElementById("stat-unread").textContent = stats.unread_count;
 
-    const mDot = document.getElementById("cadence-morning-dot");
-    const mStatus = document.getElementById("cadence-morning-status");
-    if (stats.morning_sent_today) {
-      mDot.className = "w-2 h-2 rounded-full bg-emerald-400";
-      mStatus.textContent = "Sent";
-      mStatus.className = "text-[11px] text-emerald-400 font-semibold";
-    } else {
-      mDot.className = "w-2 h-2 rounded-full bg-orange-400 animate-pulse";
-      mStatus.textContent = "Send";
-      mStatus.className = "text-[11px] text-amber-600 dark:text-[#d9e38c] font-medium";
-    }
-
-    const eDot = document.getElementById("cadence-eod-dot");
-    const eStatus = document.getElementById("cadence-eod-status");
-    if (stats.eod_sent_today) {
-      eDot.className = "w-2 h-2 rounded-full bg-emerald-400";
-      eStatus.textContent = "Sent";
-      eStatus.className = "text-[11px] text-emerald-400 font-semibold";
-    } else {
-      eDot.className = "w-2 h-2 rounded-full bg-stone-400";
-      eStatus.textContent = "Send";
-      eStatus.className = "text-[11px] text-stone-600 dark:text-[#d9e38c] font-medium";
-    }
-
     updateUnreadBadgesUI();
   }
 
   function updateNavStyles() {
     document.querySelectorAll(".folder-btn").forEach((btn) => {
-      const active = btn.dataset.folder === state.folder;
-      btn.classList.toggle("bg-stone-900/10", active);
-      btn.classList.toggle("dark:bg-white/[0.11]", active);
-      btn.classList.toggle("text-stone-900", active);
-      btn.classList.toggle("dark:text-white", active);
+      const active = state.mode === "mail" && btn.dataset.folder === state.folder;
+      btn.classList.toggle("bg-white/[0.11]", active);
+      btn.classList.toggle("text-white", active);
       btn.classList.toggle("border", active);
-      btn.classList.toggle("border-stone-900/10", active);
-      btn.classList.toggle("dark:border-white/[0.12]", active);
-      btn.classList.toggle("text-stone-600", !active);
-      btn.classList.toggle("dark:text-[#a69f9a]", !active);
-      btn.classList.toggle("hover:bg-stone-200/60", !active);
-      btn.classList.toggle("dark:hover:bg-white/[0.05]", !active);
+      btn.classList.toggle("border-white/[0.12]", active);
+      btn.classList.toggle("text-[#a69f9a]", !active);
+      btn.classList.toggle("hover:bg-white/[0.05]", !active);
+      btn.classList.toggle("hover:text-white", !active);
     });
+
+    const chatBtn = document.getElementById("nav-chat-btn");
+    const chatActive = state.mode === "chat";
+    chatBtn.classList.toggle("bg-white/[0.11]", chatActive);
+    chatBtn.classList.toggle("text-white", chatActive);
+    chatBtn.classList.toggle("border", chatActive);
+    chatBtn.classList.toggle("border-white/[0.12]", chatActive);
+    chatBtn.classList.toggle("text-[#a69f9a]", !chatActive);
+    chatBtn.classList.toggle("hover:bg-white/[0.05]", !chatActive);
+    chatBtn.classList.toggle("hover:text-white", !chatActive);
 
     document.querySelectorAll(".filter-chip").forEach((chip) => {
       const active = chip.dataset.filter === state.filter;
-      chip.classList.toggle("bg-stone-900", active);
-      chip.classList.toggle("dark:bg-white", active);
-      chip.classList.toggle("text-white", active);
-      chip.classList.toggle("dark:text-[#141416]", active);
+      chip.classList.toggle("bg-white", active);
+      chip.classList.toggle("text-[#121214]", active);
       chip.classList.toggle("shadow-sm", active);
-      chip.classList.toggle("bg-stone-100", !active);
-      chip.classList.toggle("dark:bg-white/[0.055]", !active);
-      chip.classList.toggle("text-stone-600", !active);
-      chip.classList.toggle("dark:text-[#b6b0ab]", !active);
-      chip.classList.toggle("hover:bg-stone-200/80", !active);
-      chip.classList.toggle("dark:hover:bg-white/[0.1]", !active);
+      chip.classList.toggle("bg-white/[0.055]", !active);
+      chip.classList.toggle("text-[#b6b0ab]", !active);
+      chip.classList.toggle("hover:bg-white/[0.1]", !active);
     });
 
     document.getElementById("folder-title").textContent = FOLDER_TITLES[state.folder] || "Inbox";
@@ -393,10 +362,10 @@
     if (state.emails.length === 0) {
       listEl.innerHTML = `
         <div class="p-10 text-center space-y-2 animate-fade-slide">
-          <div class="w-11 h-11 mx-auto rounded-xl bg-stone-100 dark:bg-white/[0.05] flex items-center justify-center text-stone-400">
+          <div class="w-11 h-11 mx-auto rounded-xl bg-white/[0.05] flex items-center justify-center text-stone-400">
             <i data-lucide="inbox" class="w-5 h-5"></i>
           </div>
-          <div class="text-sm font-medium text-stone-700 dark:text-stone-200">No messages here</div>
+          <div class="text-sm font-medium text-stone-200">No messages here</div>
           <p class="text-xs text-stone-400">Try clearing filters or compose a new report.</p>
         </div>
       `;
@@ -416,34 +385,30 @@
           state.folder === "sent"
             ? email.recipient_emails.join(", ")
             : email.sender.internal_email;
-        const avatarColor =
+        const avatarUser =
           state.folder === "sent" && email.recipient_users?.[0]
-            ? email.recipient_users[0].avatar_color
-            : email.sender.avatar_color;
-        const avatarInitials =
-          state.folder === "sent" && email.recipient_users?.[0]
-            ? getInitials(email.recipient_users[0].full_name)
-            : getInitials(email.sender.full_name);
+            ? email.recipient_users[0]
+            : email.sender;
 
         return `
           <div
             data-email-id="${email.id}"
             class="email-row group relative px-4 py-3.5 cursor-pointer transition-all ${
               isSelected
-                ? "bg-stone-900/[0.07] dark:bg-white/[0.09] border-l-2 border-l-stone-900 dark:border-l-[#d9e38c]"
-                : "hover:bg-stone-100/80 dark:hover:bg-white/[0.045] border-l-2 border-l-transparent"
+                ? "bg-white/[0.09] border-l-2 border-l-[#d9e38c]"
+                : "hover:bg-white/[0.045] border-l-2 border-l-transparent"
             }"
           >
             <div class="flex items-start gap-3">
               <div class="relative mt-0.5 shrink-0">
-                <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white" style="background-color: ${escapeHtml(
-                  avatarColor
+                <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white overflow-hidden" style="background-color: ${escapeHtml(
+                  avatarUser.avatar_url ? "transparent" : avatarUser.avatar_color
                 )}">
-                  ${escapeHtml(avatarInitials)}
+                  ${renderAvatarInner(avatarUser)}
                 </div>
                 ${
                   !email.is_read
-                    ? `<span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white dark:ring-[#232122]"></span>`
+                    ? `<span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-[#171618]"></span>`
                     : ""
                 }
               </div>
@@ -451,9 +416,7 @@
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs truncate ${
-                    !email.is_read
-                      ? "font-bold text-stone-900 dark:text-white"
-                      : "font-medium text-stone-700 dark:text-stone-200"
+                    !email.is_read ? "font-bold text-white" : "font-medium text-stone-200"
                   }">
                     ${escapeHtml(displayParty)}
                   </span>
@@ -462,15 +425,13 @@
                   </span>
                 </div>
 
-                <div class="text-[11px] font-mono text-stone-400 dark:text-stone-500 truncate">
+                <div class="text-[11px] font-mono text-stone-500 truncate">
                   ${escapeHtml(displayAddr)}
                 </div>
 
                 <div class="flex items-center gap-2">
                   <span class="text-xs truncate flex-1 ${
-                    !email.is_read
-                      ? "font-semibold text-stone-900 dark:text-white"
-                      : "font-medium text-stone-700 dark:text-stone-300"
+                    !email.is_read ? "font-semibold text-white" : "font-medium text-stone-300"
                   }">
                     ${escapeHtml(email.subject)}
                   </span>
@@ -482,14 +443,14 @@
                   } shrink-0">
                     ${escapeHtml(cat.label)}
                   </span>
-                  <p class="text-[11px] text-stone-500 dark:text-stone-400 truncate flex-1">
+                  <p class="text-[11px] text-stone-400 truncate flex-1">
                     ${escapeHtml(email.snippet)}
                   </p>
                   <button
                     type="button"
                     data-row-star="${email.id}"
-                    title="Star"
-                    class="p-1 rounded hover:bg-stone-200/70 dark:hover:bg-white/10 transition-opacity ${
+                    title="Star (protects from auto-delete)"
+                    class="p-1 rounded hover:bg-white/10 transition-opacity ${
                       email.is_starred
                         ? "text-amber-400 opacity-100"
                         : "text-stone-400 opacity-0 group-hover:opacity-100"
@@ -559,7 +520,7 @@
       .map((addr) => {
         const u = userByEmail.get(addr);
         const label = u ? `${u.full_name} <${addr}>` : addr;
-        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-stone-200/70 dark:bg-white/[0.08] text-stone-700 dark:text-[#e5e0dc]">${escapeHtml(
+        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/[0.08] text-[#e5e0dc]">${escapeHtml(
           label
         )}</span>`;
       })
@@ -590,9 +551,7 @@
     document.getElementById("detail-timestamp").textContent = formatFullTime(email.created_at);
     document.getElementById("detail-subject").textContent = email.subject;
 
-    const avatar = document.getElementById("detail-sender-avatar");
-    avatar.textContent = getInitials(email.sender.full_name);
-    avatar.style.backgroundColor = email.sender.avatar_color;
+    applyAvatarElement(document.getElementById("detail-sender-avatar"), email.sender);
     document.getElementById("detail-sender-name").textContent = email.sender.full_name;
     document.getElementById("detail-sender-role").textContent = email.sender.role;
     document.getElementById("detail-sender-email").textContent = email.sender.internal_email;
@@ -671,24 +630,20 @@
     loadStats();
   }
 
-  // ==================== TEAMS CHAT & GROUPS ====================
+  // ==================== CHAT: ALL USERS + GROUPS ====================
   function updateChatFilterStyles() {
     document.querySelectorAll(".chat-filter-chip").forEach((chip) => {
       const active = chip.dataset.chatFilter === state.chat.filter;
-      chip.classList.toggle("bg-stone-900", active);
-      chip.classList.toggle("dark:bg-white", active);
-      chip.classList.toggle("text-white", active);
-      chip.classList.toggle("dark:text-[#141416]", active);
-      chip.classList.toggle("bg-stone-100", !active);
-      chip.classList.toggle("dark:bg-white/[0.055]", !active);
-      chip.classList.toggle("text-stone-600", !active);
-      chip.classList.toggle("dark:text-[#b6b0ab]", !active);
+      chip.classList.toggle("bg-white", active);
+      chip.classList.toggle("text-[#121214]", active);
+      chip.classList.toggle("bg-white/[0.055]", !active);
+      chip.classList.toggle("text-[#b6b0ab]", !active);
     });
   }
 
   async function loadChatRooms() {
     state.chat.rooms = await api("/api/chat/rooms");
-    renderChatRoomsList();
+    renderChatLists();
     updateUnreadBadgesUI();
     if (state.chat.selectedRoomId) {
       const currentRoom = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
@@ -701,13 +656,115 @@
     return room.members.find((m) => m.id !== currentUser.id) || room.members[0] || null;
   }
 
-  function renderChatRoomsList() {
+  function findDirectRoomForUser(userId) {
+    return state.chat.rooms.find(
+      (r) => r.room_type === "direct" && r.members.some((m) => m.id === userId) && (userId === currentUser.id ? r.members.length === 1 : true)
+    );
+  }
+
+  function renderChatLists() {
     updateChatFilterStyles();
-    const listEl = document.getElementById("chat-rooms-list");
     const term = state.chat.search.trim().toLowerCase();
 
-    const filtered = state.chat.rooms.filter((room) => {
-      if (state.chat.filter !== "all" && room.room_type !== state.chat.filter) return false;
+    const usersSection = document.getElementById("chat-users-section");
+    const groupsSection = document.getElementById("chat-groups-section");
+    usersSection.classList.toggle("hidden", state.chat.filter === "groups");
+    groupsSection.classList.toggle("hidden", state.chat.filter === "users");
+
+    // 1. Render All Users (Middle Partition)
+    const dirEl = document.getElementById("chat-colleagues-list");
+    const people = state.colleagues.filter((u) => {
+      if (u.id === currentUser.id) return false;
+      if (!term) return true;
+      return (
+        u.full_name.toLowerCase().includes(term) ||
+        u.internal_email.includes(term) ||
+        u.role.toLowerCase().includes(term)
+      );
+    });
+    document.getElementById("chat-users-count").textContent = people.length;
+
+    if (people.length === 0) {
+      dirEl.innerHTML = `<div class="text-xs text-stone-500 px-2 py-3">No other users registered yet. Invite teammates to register at /register or add them via Admin Controls.</div>`;
+    } else {
+      dirEl.innerHTML = people
+        .map((u) => {
+          const online = state.onlineUserIds.has(u.id);
+          const dmRoom = findDirectRoomForUser(u.id);
+          const isSelected = dmRoom && dmRoom.id === state.chat.selectedRoomId;
+          const unread = dmRoom?.unread_count || 0;
+          const subtitle = dmRoom?.last_message
+            ? `${dmRoom.last_message.sender.id === currentUser.id ? "You: " : ""}${dmRoom.last_message.content}`
+            : `${u.role} • ${u.internal_email}`;
+
+          return `
+            <button
+              type="button"
+              data-dm-user-id="${u.id}"
+              class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl transition-all text-left ${
+                isSelected
+                  ? "bg-white/[0.11] border border-white/[0.14]"
+                  : "hover:bg-white/[0.05] border border-transparent"
+              }"
+            >
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full flex items-center justify-center text-xs font-display font-bold text-white overflow-hidden" style="background-color:${escapeHtml(
+                  u.avatar_url ? "transparent" : u.avatar_color
+                )}">${renderAvatarInner(u)}</div>
+                <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${
+                  online ? "bg-emerald-400" : "bg-stone-500"
+                } ring-2 ring-[#171618]"></span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-semibold text-[#f7f5f3] truncate flex items-center gap-1.5">
+                    <span>${escapeHtml(u.full_name)}</span>
+                    ${
+                      u.is_admin
+                        ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-[#d9e38c]/20 text-[#d9e38c]">Admin</span>`
+                        : ""
+                    }
+                  </span>
+                  <span class="text-[10px] font-mono ${online ? "text-emerald-400" : "text-stone-500"} shrink-0">
+                    ${online ? "Online" : "Offline"}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-2 mt-0.5">
+                  <p class="text-[11px] text-[#a69f9a] truncate flex-1">${escapeHtml(subtitle)}</p>
+                  ${
+                    unread > 0
+                      ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-orange-500 text-white shrink-0">${unread}</span>`
+                      : ""
+                  }
+                </div>
+              </div>
+            </button>
+          `;
+        })
+        .join("");
+
+      dirEl.querySelectorAll("[data-dm-user-id]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const targetId = Number(btn.dataset.dmUserId);
+          const existing = findDirectRoomForUser(targetId);
+          if (existing) {
+            await selectChatRoom(existing.id);
+            return;
+          }
+          const room = await api("/api/chat/direct", {
+            method: "POST",
+            body: JSON.stringify({ target_user_id: targetId }),
+          });
+          await loadChatRooms();
+          await selectChatRoom(room.id);
+        });
+      });
+    }
+
+    // 2. Render Group Channels
+    const listEl = document.getElementById("chat-rooms-list");
+    const groups = state.chat.rooms.filter((room) => {
+      if (room.room_type !== "group") return false;
       if (!term) return true;
       return (
         room.name.toLowerCase().includes(term) ||
@@ -715,173 +772,94 @@
         room.members.some((m) => m.internal_email.includes(term) || m.full_name.toLowerCase().includes(term))
       );
     });
+    document.getElementById("chat-groups-count").textContent = groups.length;
 
-    if (filtered.length === 0) {
-      listEl.innerHTML = `
-        <div class="p-6 text-center text-xs text-stone-400">
-          No conversations match your filter. Create a group or click a colleague below.
-        </div>
-      `;
-      return;
-    }
+    if (groups.length === 0) {
+      listEl.innerHTML = `<div class="p-3 text-xs text-stone-500">No groups found. Click "+ Group" to start one.</div>`;
+    } else {
+      listEl.innerHTML = groups
+        .map((room) => {
+          const isSelected = room.id === state.chat.selectedRoomId;
+          const preview = room.last_message
+            ? `${room.last_message.sender.id === currentUser.id ? "You: " : `${room.last_message.sender.full_name}: `}${room.last_message.content}`
+            : `${room.members.length} members`;
 
-    listEl.innerHTML = filtered
-      .map((room) => {
-        const isSelected = room.id === state.chat.selectedRoomId;
-        const partner = getDirectPartner(room);
-        const isOnline = partner ? state.onlineUserIds.has(partner.id) : false;
-        const preview = room.last_message
-          ? `${room.last_message.sender.id === currentUser.id ? "You: " : `${room.last_message.sender.full_name}: `}${room.last_message.content}`
-          : room.room_type === "group"
-          ? `${room.members.length} members`
-          : partner?.internal_email || "Start chatting";
-
-        return `
-          <div
-            data-room-id="${room.id}"
-            class="chat-room-row px-4 py-3 cursor-pointer transition-all ${
-              isSelected
-                ? "bg-stone-900/[0.07] dark:bg-white/[0.1] border-l-2 border-l-stone-900 dark:border-l-[#d9e38c]"
-                : "hover:bg-stone-100/80 dark:hover:bg-white/[0.045] border-l-2 border-l-transparent"
-            }"
-          >
-            <div class="flex items-center gap-3">
-              <div class="relative shrink-0">
-                ${
-                  room.room_type === "group"
-                    ? `<div class="w-9 h-9 rounded-2xl bg-stone-800 dark:bg-white/10 text-white dark:text-[#d9e38c] border border-white/10 flex items-center justify-center font-display font-bold text-xs">#</div>`
-                    : `<div class="w-9 h-9 rounded-full flex items-center justify-center text-xs font-display font-bold text-white" style="background-color:${escapeHtml(
-                        partner?.avatar_color || "#d97706"
-                      )}">${escapeHtml(getInitials(room.name))}</div>`
-                }
-                ${
-                  room.room_type === "direct"
-                    ? `<span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${
-                        isOnline ? "bg-emerald-400" : "bg-stone-400"
-                      } ring-2 ring-white dark:ring-[#222021]"></span>`
-                    : ""
-                }
-              </div>
-
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">
-                    ${escapeHtml(room.name)}
-                  </span>
-                  <span class="text-[10px] font-mono text-stone-400 shrink-0">
-                    ${escapeHtml(formatRelativeTime(room.last_message?.created_at || room.updated_at))}
-                  </span>
-                </div>
-                <div class="flex items-center justify-between gap-2 mt-0.5">
-                  <p class="text-[11px] text-stone-500 dark:text-[#a69f9a] truncate flex-1">
-                    ${escapeHtml(preview)}
-                  </p>
-                  ${
-                    room.unread_count > 0
-                      ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-orange-500 text-white shrink-0">${room.unread_count}</span>`
-                      : ""
-                  }
+          return `
+            <div
+              data-room-id="${room.id}"
+              class="chat-room-row px-3 py-2.5 rounded-2xl cursor-pointer transition-all ${
+                isSelected
+                  ? "bg-white/[0.11] border border-white/[0.14]"
+                  : "hover:bg-white/[0.05] border border-transparent"
+              }"
+            >
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-2xl bg-white/10 text-[#d9e38c] border border-white/10 flex items-center justify-center font-display font-bold text-xs shrink-0">#</div>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(room.name)}</span>
+                    <span class="text-[10px] font-mono text-stone-400 shrink-0">${escapeHtml(
+                      formatRelativeTime(room.last_message?.created_at || room.updated_at)
+                    )}</span>
+                  </div>
+                  <div class="flex items-center justify-between gap-2 mt-0.5">
+                    <p class="text-[11px] text-[#a69f9a] truncate flex-1">${escapeHtml(preview)}</p>
+                    ${
+                      room.unread_count > 0
+                        ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-orange-500 text-white shrink-0">${room.unread_count}</span>`
+                        : ""
+                    }
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        `;
-      })
-      .join("");
+          `;
+        })
+        .join("");
 
-    listEl.querySelectorAll(".chat-room-row").forEach((row) => {
-      row.addEventListener("click", () => selectChatRoom(Number(row.dataset.roomId)));
-    });
-  }
-
-  function renderColleaguesDirectory() {
-    const dirEl = document.getElementById("chat-colleagues-list");
-    const term = state.chat.search.trim().toLowerCase();
-    const others = state.colleagues.filter((u) => {
-      if (u.id === currentUser.id) return false;
-      if (!term) return true;
-      return u.full_name.toLowerCase().includes(term) || u.internal_email.includes(term) || u.role.toLowerCase().includes(term);
-    });
-
-    if (others.length === 0) {
-      dirEl.innerHTML = `<div class="text-xs text-stone-400 px-1 py-2">No other colleagues registered yet.</div>`;
-      return;
-    }
-
-    dirEl.innerHTML = others
-      .map((u) => {
-        const online = state.onlineUserIds.has(u.id);
-        return `
-          <button
-            type="button"
-            data-dm-user-id="${u.id}"
-            class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-2xl hover:bg-stone-200/60 dark:hover:bg-white/[0.06] transition-colors text-left"
-          >
-            <div class="relative shrink-0">
-              <div class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white" style="background-color:${escapeHtml(
-                u.avatar_color
-              )}">${escapeHtml(getInitials(u.full_name))}</div>
-              <span class="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full ${
-                online ? "bg-emerald-400" : "bg-stone-400"
-              } ring-2 ring-white dark:ring-[#222021]"></span>
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="text-xs font-medium text-stone-800 dark:text-[#f7f5f3] truncate flex items-center gap-1.5">
-                <span>${escapeHtml(u.full_name)}</span>
-                ${u.is_admin ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-[#d9e38c]/20 text-amber-700 dark:text-[#d9e38c]">Admin</span>` : ""}
-              </div>
-              <div class="text-[10px] font-mono text-stone-500 dark:text-[#9c9590] truncate">${escapeHtml(u.internal_email)}</div>
-            </div>
-            <span class="text-[10px] text-stone-400">${online ? "Online" : "Offline"}</span>
-          </button>
-        `;
-      })
-      .join("");
-
-    dirEl.querySelectorAll("[data-dm-user-id]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const room = await api("/api/chat/direct", {
-          method: "POST",
-          body: JSON.stringify({ target_user_id: Number(btn.dataset.dmUserId) }),
-        });
-        await loadChatRooms();
-        await selectChatRoom(room.id);
+      listEl.querySelectorAll(".chat-room-row").forEach((row) => {
+        row.addEventListener("click", () => selectChatRoom(Number(row.dataset.roomId)));
       });
-    });
+    }
   }
 
   function renderChatHeader(room) {
     const avatar = document.getElementById("chat-header-avatar");
     const partner = getDirectPartner(room);
     if (room.room_type === "group") {
-      avatar.textContent = "#";
       avatar.style.backgroundColor = "#2c292b";
+      avatar.textContent = "#";
       document.getElementById("chat-header-title").textContent = room.name;
       document.getElementById("chat-header-subtitle").textContent =
         room.description || `${room.members.length} member${room.members.length === 1 ? "" : "s"}`;
       const onlineMembers = room.members.filter((m) => state.onlineUserIds.has(m.id)).length;
       document.getElementById("chat-header-status").textContent = `${onlineMembers} online`;
-      document.getElementById("chat-header-status").className = "text-[11px] font-medium text-emerald-500";
+      document.getElementById("chat-header-status").className = "text-[11px] font-medium text-emerald-400";
     } else {
-      avatar.textContent = getInitials(room.name);
-      avatar.style.backgroundColor = partner?.avatar_color || "#d97706";
+      applyAvatarElement(avatar, partner || currentUser);
       document.getElementById("chat-header-title").textContent = room.name;
       document.getElementById("chat-header-subtitle").textContent = partner?.internal_email || "";
       const isOnline = partner ? state.onlineUserIds.has(partner.id) : false;
       document.getElementById("chat-header-status").textContent = isOnline ? "Online" : "Offline";
       document.getElementById("chat-header-status").className = isOnline
-        ? "text-[11px] font-medium text-emerald-500"
+        ? "text-[11px] font-medium text-emerald-400"
         : "text-[11px] font-medium text-stone-400";
     }
 
     const isGroup = room.room_type === "group";
     document.getElementById("btn-group-members").classList.toggle("hidden", !isGroup);
     document.getElementById("btn-leave-group").classList.toggle("hidden", !isGroup);
+
+    const savedBtn = document.getElementById("btn-chat-saved-filter");
+    savedBtn.classList.toggle("bg-amber-500/20", state.chat.savedOnly);
+    savedBtn.classList.toggle("border-amber-400/40", state.chat.savedOnly);
+    savedBtn.classList.toggle("text-amber-300", state.chat.savedOnly);
   }
 
   async function selectChatRoom(roomId) {
     state.chat.selectedRoomId = roomId;
-    renderChatRoomsList();
+    state.chat.savedOnly = false;
+    renderChatLists();
 
     if (window.innerWidth < 1024) {
       document.getElementById("chat-list-pane").classList.add("hidden");
@@ -893,7 +871,7 @@
     if (room) {
       room.unread_count = 0;
       renderChatHeader(room);
-      renderChatRoomsList();
+      renderChatLists();
       updateUnreadBadgesUI();
     }
 
@@ -909,49 +887,103 @@
 
   function renderChatMessages() {
     const feed = document.getElementById("chat-messages");
-    if (state.chat.messages.length === 0) {
+    const items = state.chat.savedOnly
+      ? state.chat.messages.filter((m) => m.is_saved)
+      : state.chat.messages;
+
+    if (items.length === 0) {
       feed.innerHTML = `
         <div class="h-full flex flex-col items-center justify-center text-center text-xs text-stone-400 py-12">
-          No messages yet. Say hello to start the conversation!
+          ${state.chat.savedOnly ? "No saved/starred messages in this chat yet." : "No messages yet. Say hello to start the conversation!"}
         </div>
       `;
       return;
     }
 
-    feed.innerHTML = state.chat.messages
+    feed.innerHTML = items
       .map((msg) => {
         const isOwn = msg.sender.id === currentUser.id;
         return `
-          <div class="flex items-start gap-2.5 ${isOwn ? "flex-row-reverse" : ""} animate-fade-slide">
-            <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white shrink-0 mt-0.5" style="background-color:${escapeHtml(
-              msg.sender.avatar_color
-            )}">${escapeHtml(getInitials(msg.sender.full_name))}</div>
+          <div class="group flex items-start gap-2.5 ${isOwn ? "flex-row-reverse" : ""} animate-fade-slide">
+            <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white shrink-0 mt-0.5 overflow-hidden" style="background-color:${escapeHtml(
+              msg.sender.avatar_url ? "transparent" : msg.sender.avatar_color
+            )}">${renderAvatarInner(msg.sender)}</div>
             <div class="max-w-[78%] sm:max-w-[70%] space-y-1 ${isOwn ? "items-end text-right" : ""}">
               <div class="flex items-center gap-2 text-[11px] ${isOwn ? "justify-end" : ""}">
-                <span class="font-semibold text-stone-800 dark:text-[#f7f5f3]">${escapeHtml(
+                <span class="font-semibold text-[#f7f5f3]">${escapeHtml(
                   isOwn ? "You" : msg.sender.full_name
                 )}</span>
                 ${
                   msg.sender.is_admin
-                    ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-[#d9e38c]/20 text-amber-700 dark:text-[#d9e38c]">Admin</span>`
+                    ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-[#d9e38c]/20 text-[#d9e38c]">Admin</span>`
                     : ""
                 }
                 <span class="font-mono text-[10px] text-stone-400">${escapeHtml(
                   formatRelativeTime(msg.created_at)
                 )}</span>
+                ${
+                  msg.is_saved
+                    ? `<span class="text-[10px] text-amber-400 flex items-center gap-0.5" title="Protected from auto-delete"><i data-lucide="star" class="w-3 h-3 fill-amber-400"></i>Saved</span>`
+                    : ""
+                }
               </div>
-              <div class="inline-block text-left px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
-                isOwn
-                  ? "bg-stone-900 dark:bg-white text-white dark:text-[#141416] rounded-tr-sm shadow-sm"
-                  : "bento-card text-stone-900 dark:text-[#f7f5f3] rounded-tl-sm"
-              }">${linkifyText(msg.content)}</div>
+
+              <div class="flex items-center gap-1.5 ${isOwn ? "flex-row-reverse" : ""}">
+                <div class="inline-block text-left px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
+                  isOwn
+                    ? "bg-white text-[#121214] rounded-tr-sm shadow-sm"
+                    : "bento-card text-[#f7f5f3] rounded-tl-sm"
+                }">${linkifyText(msg.content)}</div>
+
+                <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                  <button
+                    type="button"
+                    data-save-msg="${msg.id}"
+                    title="${msg.is_saved ? "Unstar message" : "Star / Save (protected from auto-delete)"}"
+                    class="p-1.5 rounded-full hover:bg-white/10 ${msg.is_saved ? "text-amber-400" : "text-stone-400"}"
+                  >
+                    <i data-lucide="star" class="w-3.5 h-3.5 ${msg.is_saved ? "fill-amber-400" : ""}"></i>
+                  </button>
+                  <button
+                    type="button"
+                    data-del-msg="${msg.id}"
+                    title="Delete message"
+                    class="p-1.5 rounded-full hover:bg-rose-500/15 text-stone-400 hover:text-rose-400"
+                  >
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         `;
       })
       .join("");
 
+    refreshIcons();
     feed.scrollTop = feed.scrollHeight;
+
+    feed.querySelectorAll("[data-save-msg]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mid = Number(btn.dataset.saveMsg);
+        const res = await api(`/api/chat/messages/${mid}/save`, { method: "POST" });
+        const target = state.chat.messages.find((m) => m.id === mid);
+        if (target) target.is_saved = res.is_saved;
+        renderChatMessages();
+        showToast(res.is_saved ? "Message saved (protected from auto-delete)" : "Removed from saved");
+      });
+    });
+
+    feed.querySelectorAll("[data-del-msg]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mid = Number(btn.dataset.delMsg);
+        await api(`/api/chat/messages/${mid}`, { method: "DELETE" });
+        state.chat.messages = state.chat.messages.filter((m) => m.id !== mid);
+        renderChatMessages();
+        loadChatRooms();
+        showToast("Message deleted");
+      });
+    });
   }
 
   async function sendChatMessage() {
@@ -976,45 +1008,102 @@
         room.last_message = msg;
         room.updated_at = msg.created_at;
         state.chat.rooms.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
-        renderChatRoomsList();
+        renderChatLists();
       }
     } catch (err) {
       showToast(err.message, "error");
     }
   }
 
-  // ==================== REAL-TIME WEBSOCKET HUB ====================
-  function updateWsIndicator(connected) {
+  // ==================== REAL-TIME WEBSOCKET + FALLBACK SYNC ====================
+  function updateSyncIndicator(modeLabel) {
     const dot = document.getElementById("ws-status-dot");
     const label = document.getElementById("ws-status-label");
-    if (connected) {
-      dot.className = "w-1.5 h-1.5 rounded-full bg-emerald-400";
-      label.textContent = "Live Sync";
-    } else {
-      dot.className = "w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse";
-      label.textContent = "Reconnecting...";
+    dot.className = "w-1.5 h-1.5 rounded-full bg-emerald-400";
+    label.textContent = modeLabel;
+  }
+
+  async function syncStateViaHttp() {
+    try {
+      const [onlineRes] = await Promise.all([
+        api("/api/chat/online"),
+        loadStats(),
+        loadChatRooms(),
+        loadColleagues(),
+      ]);
+      if (onlineRes?.online_user_ids) {
+        state.onlineUserIds = new Set(onlineRes.online_user_ids);
+        document.getElementById("online-count-pill").textContent = `${Math.max(1, state.onlineUserIds.size)} online`;
+      }
+      if (state.mode === "chat" && state.chat.selectedRoomId) {
+        const latestMsgs = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/messages`);
+        if (
+          latestMsgs.length !== state.chat.messages.length ||
+          (latestMsgs.length &&
+            state.chat.messages.length &&
+            latestMsgs[latestMsgs.length - 1].id !== state.chat.messages[state.chat.messages.length - 1].id)
+        ) {
+          state.chat.messages = latestMsgs;
+          renderChatMessages();
+        }
+      } else if (state.mode === "mail") {
+        await loadEmails(true);
+      }
+    } catch {}
+  }
+
+  function startFallbackPolling() {
+    if (state.ws.fallbackTimer) return;
+    state.ws.fallbackTimer = setInterval(() => {
+      if (!state.ws.connected) {
+        syncStateViaHttp();
+      }
+    }, 3000);
+  }
+
+  function stopFallbackPolling() {
+    if (state.ws.fallbackTimer) {
+      clearInterval(state.ws.fallbackTimer);
+      state.ws.fallbackTimer = null;
     }
   }
 
   function connectWebSocket() {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-    const ws = new WebSocket(wsUrl);
+    // Never stay stuck showing "Connecting..." — if WS takes >2.5s or fails, fallback polling keeps sync live
+    const connectTimeout = setTimeout(() => {
+      if (!state.ws.connected) {
+        updateSyncIndicator("Live Sync");
+        startFallbackPolling();
+      }
+    }, 2500);
+
+    let ws;
+    try {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    } catch {
+      clearTimeout(connectTimeout);
+      updateSyncIndicator("Live Sync");
+      startFallbackPolling();
+      return;
+    }
     state.ws.socket = ws;
 
     ws.onopen = () => {
-      updateWsIndicator(true);
-      state.ws.reconnectDelay = 1000;
+      clearTimeout(connectTimeout);
+      state.ws.connected = true;
+      state.ws.reconnectDelay = 1500;
+      stopFallbackPolling();
+      updateSyncIndicator("Live Sync");
+
       clearInterval(state.ws.pingInterval);
       state.ws.pingInterval = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: "ping" }));
         }
       }, 25000);
-      // Sync state cleanly after reconnect
-      loadStats();
-      loadChatRooms();
-      loadColleagues();
+
+      syncStateViaHttp();
     };
 
     ws.onmessage = async (event) => {
@@ -1025,19 +1114,23 @@
         return;
       }
 
-      if (data.type === "presence") {
-        state.onlineUserIds = new Set(data.online_user_ids || []);
-        document.getElementById("online-count-pill").textContent = `${state.onlineUserIds.size} online`;
+      if (data.type === "connected" || data.type === "presence") {
+        state.onlineUserIds = new Set(data.online_user_ids || [currentUser.id]);
+        document.getElementById("online-count-pill").textContent = `${Math.max(1, state.onlineUserIds.size)} online`;
         if (state.mode === "chat") {
-          renderChatRoomsList();
-          renderColleaguesDirectory();
+          renderChatLists();
           const currentRoom = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
           if (currentRoom) renderChatHeader(currentRoom);
         }
+      } else if (data.type === "directory_updated" || data.type === "user_removed") {
+        await Promise.all([loadColleagues(), loadChatRooms()]);
       } else if (data.type === "new_email") {
         const email = data.email;
         await loadStats();
-        if (state.mode === "mail" && (state.folder === "inbox" || (state.folder === "daily_reports" && email.category !== "general"))) {
+        if (
+          state.mode === "mail" &&
+          (state.folder === "inbox" || (state.folder === "daily_reports" && email.category !== "general"))
+        ) {
           if (!state.emails.some((e) => e.id === email.id)) {
             state.emails.unshift(email);
             document.getElementById("folder-subtitle-count").textContent = state.emails.length;
@@ -1045,9 +1138,8 @@
           }
         }
         const openEmailFn = () => {
-          setMode("mail");
           state.folder = "inbox";
-          updateNavStyles();
+          setMode("mail");
           loadEmails(false).then(() => selectEmail(email.id));
         };
         showToast(`New mail from ${email.sender.full_name}`, "info", openEmailFn, email.subject);
@@ -1068,7 +1160,7 @@
             room.unread_count = (room.unread_count || 0) + 1;
           }
           state.chat.rooms.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
-          renderChatRoomsList();
+          renderChatLists();
           updateUnreadBadgesUI();
         }
 
@@ -1092,13 +1184,19 @@
           showToast(title, "info", openChatFn, message.content);
           sendBrowserNotification(title, message.content, openChatFn);
         }
+      } else if (data.type === "chat_message_deleted") {
+        if (state.chat.selectedRoomId === data.room_id) {
+          state.chat.messages = state.chat.messages.filter((m) => m.id !== data.message_id);
+          renderChatMessages();
+        }
+        loadChatRooms();
       } else if (data.type === "room_updated") {
         const updated = data.room;
         const idx = state.chat.rooms.findIndex((r) => r.id === updated.id);
         if (idx !== -1) state.chat.rooms[idx] = updated;
         else state.chat.rooms.unshift(updated);
         state.chat.rooms.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
-        renderChatRoomsList();
+        renderChatLists();
         updateUnreadBadgesUI();
         if (state.chat.selectedRoomId === updated.id) {
           renderChatHeader(updated);
@@ -1110,7 +1208,7 @@
           document.getElementById("chat-empty").classList.remove("hidden");
           document.getElementById("chat-active").classList.add("hidden");
         }
-        renderChatRoomsList();
+        renderChatLists();
         updateUnreadBadgesUI();
       } else if (data.type === "typing") {
         if (state.mode === "chat" && state.chat.selectedRoomId === data.room_id && data.user_id !== currentUser.id) {
@@ -1126,9 +1224,17 @@
       }
     };
 
+    ws.onerror = () => {
+      state.ws.connected = false;
+      startFallbackPolling();
+    };
+
     ws.onclose = () => {
-      updateWsIndicator(false);
+      clearTimeout(connectTimeout);
+      state.ws.connected = false;
       clearInterval(state.ws.pingInterval);
+      updateSyncIndicator("Live Sync");
+      startFallbackPolling();
       setTimeout(connectWebSocket, state.ws.reconnectDelay);
       state.ws.reconnectDelay = Math.min(state.ws.reconnectDelay * 2, 15000);
     };
@@ -1230,10 +1336,10 @@
     container.innerHTML = list
       .map(
         (u, idx) => `
-      <span class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-stone-200/80 dark:bg-white/10 text-stone-800 dark:text-[#d9e38c] border border-stone-300/70 dark:border-white/15">
+      <span class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-white/10 text-[#d9e38c] border border-white/15">
         <span class="font-medium">${escapeHtml(u.full_name || u.internal_email)}</span>
         <span class="font-mono text-[10px] opacity-75">&lt;${escapeHtml(u.internal_email)}&gt;</span>
-        <button type="button" data-remove-chip="${field}:${idx}" class="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10">
+        <button type="button" data-remove-chip="${field}:${idx}" class="p-0.5 rounded-full hover:bg-white/10">
           <i data-lucide="x" class="w-3 h-3"></i>
         </button>
       </span>
@@ -1294,19 +1400,17 @@
           type="button"
           data-suggest-idx="${idx}"
           class="w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors ${
-            idx === activeIdx
-              ? "bg-stone-200/70 dark:bg-white/10 text-stone-900 dark:text-white"
-              : "hover:bg-stone-100 dark:hover:bg-white/[0.06] text-stone-700 dark:text-[#d6d1cd]"
+            idx === activeIdx ? "bg-white/10 text-white" : "hover:bg-white/[0.06] text-[#d6d1cd]"
           }"
         >
-          <span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0" style="background-color:${escapeHtml(
-            u.avatar_color
-          )}">${escapeHtml(getInitials(u.full_name))}</span>
+          <span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
+            u.avatar_url ? "transparent" : u.avatar_color
+          )}">${renderAvatarInner(u)}</span>
           <span class="min-w-0 flex-1">
             <span class="block text-xs font-semibold truncate">${escapeHtml(u.full_name)} <span class="font-normal text-stone-400">(${escapeHtml(
             u.role
           )})</span></span>
-            <span class="block text-[11px] font-mono text-amber-700 dark:text-[#d9e38c] truncate">${escapeHtml(
+            <span class="block text-[11px] font-mono text-[#d9e38c] truncate">${escapeHtml(
               u.internal_email
             )}</span>
           </span>
@@ -1569,14 +1673,14 @@
       checklist.innerHTML = others
         .map(
           (u) => `
-        <label class="flex items-center gap-2.5 px-3 py-2 rounded-2xl border border-stone-200/70 dark:border-white/[0.08] hover:bg-stone-100 dark:hover:bg-white/[0.05] cursor-pointer">
+        <label class="flex items-center gap-2.5 px-3 py-2 rounded-2xl border border-white/[0.08] hover:bg-white/[0.05] cursor-pointer">
           <input type="checkbox" value="${u.id}" class="group-member-cb w-4 h-4 rounded" />
-          <span class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0" style="background-color:${escapeHtml(
-            u.avatar_color
-          )}">${escapeHtml(getInitials(u.full_name))}</span>
+          <span class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
+            u.avatar_url ? "transparent" : u.avatar_color
+          )}">${renderAvatarInner(u)}</span>
           <span class="min-w-0 flex-1">
-            <span class="block text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</span>
-            <span class="block text-[10px] font-mono text-stone-500 dark:text-[#a69f9a] truncate">${escapeHtml(u.internal_email)}</span>
+            <span class="block text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</span>
+            <span class="block text-[10px] font-mono text-[#a69f9a] truncate">${escapeHtml(u.internal_email)}</span>
           </span>
         </label>
       `
@@ -1597,17 +1701,17 @@
         (m) => `
       <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bento-card">
         <div class="flex items-center gap-2.5 min-w-0">
-          <span class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0" style="background-color:${escapeHtml(
-            m.avatar_color
-          )}">${escapeHtml(getInitials(m.full_name))}</span>
+          <span class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
+            m.avatar_url ? "transparent" : m.avatar_color
+          )}">${renderAvatarInner(m)}</span>
           <div class="min-w-0">
-            <div class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">${escapeHtml(m.full_name)}</div>
+            <div class="text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(m.full_name)}</div>
             <div class="text-[10px] font-mono text-stone-400 truncate">${escapeHtml(m.internal_email)}</div>
           </div>
         </div>
         ${
           m.id !== currentUser.id
-            ? `<button type="button" data-remove-member="${m.id}" class="text-[11px] px-2.5 py-1 rounded-full border border-rose-500/30 text-rose-500 hover:bg-rose-500/10">Remove</button>`
+            ? `<button type="button" data-remove-member="${m.id}" class="text-[11px] px-2.5 py-1 rounded-full border border-rose-500/30 text-rose-400 hover:bg-rose-500/10">Remove</button>`
             : `<span class="text-[10px] font-mono text-stone-400">You</span>`
         }
       </div>
@@ -1623,9 +1727,9 @@
       addList.innerHTML = nonMembers
         .map(
           (u) => `
-        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border border-stone-200/70 dark:border-white/[0.08]">
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border border-white/[0.08]">
           <div class="min-w-0">
-            <div class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</div>
+            <div class="text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</div>
             <div class="text-[10px] font-mono text-stone-400 truncate">${escapeHtml(u.internal_email)}</div>
           </div>
           <button type="button" data-add-member="${u.id}" class="cta-pill text-[11px] px-3 py-1 rounded-full font-semibold">Add</button>
@@ -1671,21 +1775,21 @@
     listEl.innerHTML = users
       .map(
         (u) => `
-      <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bento-card">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0" style="background-color:${escapeHtml(
-            u.avatar_color
-          )}">${escapeHtml(getInitials(u.full_name))}</div>
+      <div class="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bento-card">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
+            u.avatar_url ? "transparent" : u.avatar_color
+          )}">${renderAvatarInner(u)}</div>
           <div class="min-w-0">
-            <div class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] flex items-center gap-1.5 truncate">
+            <div class="text-xs font-semibold text-[#f7f5f3] flex items-center gap-1.5 truncate">
               <span>${escapeHtml(u.full_name)}</span>
               <span class="text-[10px] px-2 py-0.2 rounded-full ${
                 u.is_admin
-                  ? "bg-[#d9e38c]/20 text-amber-700 dark:text-[#d9e38c] font-bold"
-                  : "bg-stone-200/70 dark:bg-white/10 text-stone-600 dark:text-[#a69f9a]"
+                  ? "bg-[#d9e38c]/20 text-[#d9e38c] font-bold"
+                  : "bg-white/10 text-[#a69f9a]"
               }">${u.is_admin ? "Admin" : "User"}</span>
             </div>
-            <div class="text-[11px] font-mono text-stone-500 dark:text-[#9c9590] truncate">${escapeHtml(u.internal_email)} &middot; ${escapeHtml(
+            <div class="text-[11px] font-mono text-[#9c9590] truncate">${escapeHtml(u.internal_email)} &middot; ${escapeHtml(
           u.role
         )}</div>
           </div>
@@ -1693,18 +1797,28 @@
         ${
           u.id === currentUser.id
             ? `<span class="text-[11px] text-stone-400 font-mono">You</span>`
-            : `<button
-                type="button"
-                data-toggle-admin="${u.id}"
-                data-next-admin="${!u.is_admin}"
-                class="px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors ${
-                  u.is_admin
-                    ? "border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
-                    : "border-stone-300/70 dark:border-white/15 text-stone-800 dark:text-[#d9e38c] hover:bg-white/10"
-                }"
-              >
-                ${u.is_admin ? "Make User" : "Make Admin"}
-              </button>`
+            : `<div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-toggle-admin="${u.id}"
+                  data-next-admin="${!u.is_admin}"
+                  class="px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors ${
+                    u.is_admin
+                      ? "border-amber-500/30 text-amber-300 hover:bg-amber-500/10"
+                      : "border-white/15 text-[#d9e38c] hover:bg-white/10"
+                  }"
+                >
+                  ${u.is_admin ? "Make User" : "Make Admin"}
+                </button>
+                <button
+                  type="button"
+                  data-remove-user="${u.id}"
+                  data-user-name="${escapeHtml(u.full_name)}"
+                  class="px-3 py-1.5 rounded-full text-[11px] font-semibold border border-rose-500/35 text-rose-400 hover:bg-rose-500/15 transition-colors"
+                >
+                  Remove
+                </button>
+              </div>`
         }
       </div>
     `
@@ -1718,12 +1832,63 @@
             method: "PATCH",
             body: JSON.stringify({ is_admin: btn.dataset.nextAdmin === "true" }),
           });
-          showToast("Role updated!", "success");
+          showToast("User role updated!", "success");
           await Promise.all([refreshAdminUsersList(), loadColleagues()]);
         } catch (err) {
           showToast(err.message, "error");
         }
       });
+    });
+
+    listEl.querySelectorAll("[data-remove-user]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = Number(btn.dataset.removeUser);
+        if (btn.dataset.confirming !== "true") {
+          btn.dataset.confirming = "true";
+          btn.textContent = "Confirm Remove";
+          btn.classList.add("bg-rose-600", "text-white");
+          setTimeout(() => {
+            if (btn.isConnected) {
+              btn.dataset.confirming = "false";
+              btn.textContent = "Remove";
+              btn.classList.remove("bg-rose-600", "text-white");
+            }
+          }, 3000);
+          return;
+        }
+        try {
+          await api(`/api/admin/users/${uid}`, { method: "DELETE" });
+          showToast(`Removed ${btn.dataset.userName}`, "success");
+          await Promise.all([refreshAdminUsersList(), loadColleagues(), loadChatRooms()]);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    });
+  }
+
+  // ==================== PROFILE IMAGE RESIZER ====================
+  function resizeImageFileToDataUrl(file, maxSize = 180) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const scale = Math.min(maxSize / img.width, maxSize / img.height, 1);
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", 0.85));
+        };
+        img.onerror = reject;
+        img.src = reader.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
     });
   }
 
@@ -1751,12 +1916,8 @@
       document.getElementById("chat-list-pane").classList.remove("hidden");
     });
 
-    // Mode Switcher
-    document.getElementById("mode-btn-mail").addEventListener("click", () => {
-      setMode("mail");
-      setMobileSidebar(false);
-    });
-    document.getElementById("mode-btn-chat").addEventListener("click", () => {
+    // Chat nav button
+    document.getElementById("nav-chat-btn").addEventListener("click", () => {
       setMode("chat");
       setMobileSidebar(false);
     });
@@ -1775,12 +1936,12 @@
       }
     });
 
-    // Folder clicks
+    // Mail folder clicks -> switch to Mail mode & load folder
     document.querySelectorAll(".folder-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.folder = btn.dataset.folder;
         state.filter = "all";
-        updateNavStyles();
+        setMode("mail");
         loadEmails(false);
         setMobileSidebar(false);
         if (window.innerWidth < 1024) {
@@ -1818,13 +1979,19 @@
     document.querySelectorAll(".chat-filter-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         state.chat.filter = chip.dataset.chatFilter;
-        renderChatRoomsList();
+        renderChatLists();
       });
     });
     document.getElementById("chat-search-input").addEventListener("input", (e) => {
       state.chat.search = e.target.value;
-      renderChatRoomsList();
-      renderColleaguesDirectory();
+      renderChatLists();
+    });
+
+    document.getElementById("btn-chat-saved-filter").addEventListener("click", () => {
+      state.chat.savedOnly = !state.chat.savedOnly;
+      const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
+      if (room) renderChatHeader(room);
+      renderChatMessages();
     });
 
     // Chat composer
@@ -1928,7 +2095,7 @@
         });
         document.getElementById("admin-create-form").reset();
         document.getElementById("admin-is-admin").checked = true;
-        alertEl.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-emerald-500/10 text-emerald-500 border-emerald-500/30";
+        alertEl.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-emerald-500/10 text-emerald-400 border-emerald-500/30";
         alertEl.textContent = "Account created successfully.";
         await Promise.all([refreshAdminUsersList(), loadColleagues()]);
       } catch (err) {
@@ -1937,26 +2104,11 @@
       }
     });
 
-    // Theme & Logout
-    document.getElementById("btn-theme-toggle").addEventListener("click", () => {
-      window.TobeTheme.toggle();
-      refreshIcons();
-    });
-    document.getElementById("btn-logout").addEventListener("click", async () => {
-      await fetch("/api/auth/logout", { method: "POST" });
-      window.location.href = "/login";
-    });
-
     // Compose triggers
     document.getElementById("btn-compose").addEventListener("click", () => openCompose());
-    document.getElementById("mobile-compose-btn").addEventListener("click", () => {
-      if (state.mode === "chat") openCreateGroupModal();
-      else openCompose();
-    });
+    document.getElementById("mobile-compose-btn").addEventListener("click", () => openCompose());
     document.getElementById("quick-morning-btn").addEventListener("click", () => openCompose({ template: "morning" }));
     document.getElementById("quick-eod-btn").addEventListener("click", () => openCompose({ template: "eod" }));
-    document.getElementById("cadence-morning-btn").addEventListener("click", () => openCompose({ template: "morning" }));
-    document.getElementById("cadence-eod-btn").addEventListener("click", () => openCompose({ template: "eod" }));
 
     document.getElementById("tpl-morning-btn").addEventListener("click", applyMorningTemplate);
     document.getElementById("tpl-eod-btn").addEventListener("click", applyEodTemplate);
@@ -2016,43 +2168,74 @@
       showToast("Message permanently deleted");
     });
 
-    // Account / Change Password Modal
-    const accountModal = document.getElementById("account-modal");
+    // Settings Modal (Retention + Password + Logout)
+    const settingsModal = document.getElementById("settings-modal");
     const cpAlert = document.getElementById("cp-alert");
     const cpForm = document.getElementById("change-password-form");
+    const retAlert = document.getElementById("retention-alert");
+
+    document.getElementById("btn-settings-modal").addEventListener("click", () => {
+      cpAlert.classList.add("hidden");
+      retAlert.classList.add("hidden");
+      cpForm.reset();
+      document.getElementById("ret-mail").value = currentUser.mail_retention_days ? String(currentUser.mail_retention_days) : "never";
+      document.getElementById("ret-chat").value = currentUser.chat_retention_days ? String(currentUser.chat_retention_days) : "never";
+      settingsModal.classList.remove("hidden");
+      refreshIcons();
+    });
+
+    document.getElementById("settings-modal-close").addEventListener("click", () => {
+      settingsModal.classList.add("hidden");
+    });
+    settingsModal.addEventListener("click", (e) => {
+      if (e.target === settingsModal) settingsModal.classList.add("hidden");
+    });
+
+    document.getElementById("retention-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      retAlert.classList.add("hidden");
+      const mailRaw = document.getElementById("ret-mail").value;
+      const chatRaw = document.getElementById("ret-chat").value;
+      const mail_retention_days = mailRaw === "never" ? null : Number(mailRaw);
+      const chat_retention_days = chatRaw === "never" ? null : Number(chatRaw);
+
+      try {
+        const res = await api("/api/auth/retention", {
+          method: "PATCH",
+          body: JSON.stringify({ mail_retention_days, chat_retention_days }),
+        });
+        currentUser = res.user;
+        retAlert.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-emerald-500/10 text-emerald-400 border-emerald-500/30";
+        retAlert.textContent = "Retention policy saved & applied.";
+        await Promise.all([loadStats(), loadEmails(true), loadChatRooms()]);
+        if (state.chat.selectedRoomId) {
+          state.chat.messages = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/messages`);
+          renderChatMessages();
+        }
+        showToast("Auto-delete policy updated!", "success");
+      } catch (err) {
+        retAlert.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-rose-500/10 text-rose-400 border-rose-500/30";
+        retAlert.textContent = err.message;
+      }
+    });
 
     function showCpAlert(msg, type = "error") {
       cpAlert.classList.remove(
         "hidden",
         "bg-rose-500/10",
-        "text-rose-500",
+        "text-rose-400",
         "border-rose-500/30",
         "bg-emerald-500/10",
-        "text-emerald-500",
+        "text-emerald-400",
         "border-emerald-500/30"
       );
       if (type === "success") {
-        cpAlert.classList.add("bg-emerald-500/10", "text-emerald-500", "border-emerald-500/30");
+        cpAlert.classList.add("bg-emerald-500/10", "text-emerald-400", "border-emerald-500/30");
       } else {
-        cpAlert.classList.add("bg-rose-500/10", "text-rose-500", "border-rose-500/30");
+        cpAlert.classList.add("bg-rose-500/10", "text-rose-400", "border-rose-500/30");
       }
       cpAlert.textContent = msg;
     }
-
-    document.getElementById("btn-account-modal").addEventListener("click", () => {
-      cpAlert.classList.add("hidden");
-      cpForm.reset();
-      accountModal.classList.remove("hidden");
-      refreshIcons();
-    });
-
-    document.getElementById("account-modal-close").addEventListener("click", () => {
-      accountModal.classList.add("hidden");
-    });
-
-    accountModal.addEventListener("click", (e) => {
-      if (e.target === accountModal) accountModal.classList.add("hidden");
-    });
 
     cpForm.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -2083,6 +2266,82 @@
       }
     });
 
+    document.getElementById("btn-logout").addEventListener("click", async () => {
+      await fetch("/api/auth/logout", { method: "POST" });
+      window.location.href = "/login";
+    });
+
+    // Profile Modal (Avatar Upload, Name, Role)
+    const profileModal = document.getElementById("profile-modal");
+    const profileAlert = document.getElementById("profile-alert");
+
+    document.getElementById("btn-profile-modal").addEventListener("click", () => {
+      profileAlert.classList.add("hidden");
+      state.profileDraftAvatar = currentUser.avatar_url || null;
+      applyAvatarElement(document.getElementById("profile-preview-avatar"), currentUser);
+      document.getElementById("profile-fullname").value = currentUser.full_name;
+      document.getElementById("profile-role").value = currentUser.role;
+      document.getElementById("profile-email-readonly").textContent = currentUser.internal_email;
+      profileModal.classList.remove("hidden");
+      refreshIcons();
+    });
+
+    document.getElementById("profile-modal-close").addEventListener("click", () => {
+      profileModal.classList.add("hidden");
+    });
+    profileModal.addEventListener("click", (e) => {
+      if (e.target === profileModal) profileModal.classList.add("hidden");
+    });
+
+    document.getElementById("profile-avatar-file").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizeImageFileToDataUrl(file, 180);
+        state.profileDraftAvatar = dataUrl;
+        applyAvatarElement(document.getElementById("profile-preview-avatar"), {
+          ...currentUser,
+          avatar_url: dataUrl,
+        });
+      } catch {
+        showToast("Could not read image file.", "error");
+      }
+    });
+
+    document.getElementById("profile-avatar-remove").addEventListener("click", () => {
+      state.profileDraftAvatar = null;
+      applyAvatarElement(document.getElementById("profile-preview-avatar"), {
+        ...currentUser,
+        avatar_url: null,
+      });
+    });
+
+    document.getElementById("profile-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      profileAlert.classList.add("hidden");
+      const full_name = document.getElementById("profile-fullname").value.trim();
+      const role = document.getElementById("profile-role").value.trim();
+
+      try {
+        const res = await api("/api/auth/profile", {
+          method: "PATCH",
+          body: JSON.stringify({
+            full_name,
+            role,
+            avatar_url: state.profileDraftAvatar,
+          }),
+        });
+        currentUser = res.user;
+        renderUserProfile();
+        profileModal.classList.add("hidden");
+        showToast("Profile updated!", "success");
+        await Promise.all([loadColleagues(), loadChatRooms()]);
+      } catch (err) {
+        profileAlert.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-rose-500/10 text-rose-400 border-rose-500/30";
+        profileAlert.textContent = err.message;
+      }
+    });
+
     // Global Keyboard Shortcuts
     document.addEventListener("keydown", (e) => {
       const target = e.target;
@@ -2100,7 +2359,8 @@
         else if (!document.getElementById("members-modal").classList.contains("hidden"))
           document.getElementById("members-modal").classList.add("hidden");
         else if (!adminModal.classList.contains("hidden")) adminModal.classList.add("hidden");
-        else if (!accountModal.classList.contains("hidden")) accountModal.classList.add("hidden");
+        else if (!settingsModal.classList.contains("hidden")) settingsModal.classList.add("hidden");
+        else if (!profileModal.classList.contains("hidden")) profileModal.classList.add("hidden");
         return;
       }
 
@@ -2136,8 +2396,7 @@
 
   // Boot
   renderUserProfile();
-  updateNavStyles();
-  setMode("mail");
+  setMode("chat");
   setupAutocomplete("to");
   setupAutocomplete("cc");
   setupEditorToolbar();
@@ -2146,8 +2405,8 @@
   connectWebSocket();
 
   Promise.all([loadStats(), loadEmails(false), loadChatRooms(), loadColleagues()]).then(() => {
-    if (state.emails.length > 0 && window.innerWidth >= 1024) {
-      selectEmail(state.emails[0].id);
+    if (state.chat.rooms.length > 0 && window.innerWidth >= 1024) {
+      selectChatRoom(state.chat.rooms[0].id);
     }
   });
 })();

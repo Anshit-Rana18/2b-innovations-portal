@@ -1,7 +1,8 @@
+import time
+from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from pathlib import Path
 
 from app.config import get_settings
 from app.models import User
@@ -10,6 +11,7 @@ from app.security import get_optional_current_user
 
 router = APIRouter(tags=["pages"])
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
+ASSET_VERSION = str(int(time.time()))
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -29,6 +31,7 @@ def workspace_page(
             "workspace_brand": settings.WORKSPACE_BRAND,
             "email_domain": settings.EMAIL_DOMAIN,
             "admin_email": settings.ADMIN_EMAIL,
+            "asset_version": ASSET_VERSION,
             "user_json": UserPublic.model_validate(current_user).model_dump(mode="json"),
         },
     )
@@ -52,6 +55,7 @@ def login_page(
             "workspace_brand": settings.WORKSPACE_BRAND,
             "email_domain": settings.EMAIL_DOMAIN,
             "admin_email": settings.ADMIN_EMAIL,
+            "asset_version": ASSET_VERSION,
         },
     )
 
@@ -74,5 +78,6 @@ def register_page(
             "workspace_brand": settings.WORKSPACE_BRAND,
             "email_domain": settings.EMAIL_DOMAIN,
             "admin_email": settings.ADMIN_EMAIL,
+            "asset_version": ASSET_VERSION,
         },
     )

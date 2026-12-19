@@ -262,5 +262,5 @@
     emailDomain: "{{ email_domain }}"
   };
 </script>
-<script src="/static/js/auth.js"></script>
+<script src="/static/js/auth.js?v={{ asset_version | default('1') }}"></script>
 {% endblock %}

@@ -1170,5 +1170,5 @@
     workspaceBrand: "{{ workspace_brand }}"
   };
 </script>
-<script src="/static/js/workspace.js"></script>
+<script src="/static/js/workspace.js?v={{ asset_version | default('1') }}"></script>
 {% endblock %}

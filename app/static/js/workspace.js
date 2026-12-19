@@ -2,24 +2,35 @@
   let currentUser = window.CURRENT_USER;
   if (!currentUser) return;
 
+  const EMOJIS = [
+    "😀", "😂", "😊", "😍", "🥳", "😎", "🤩", "🙏",
+    "👍", "👎", "👏", "🔥", "🎉", "✅", "🚀", "💡",
+    "⚡", "💯", "❤️", "✨", "🙌", "🤝", "👀", "🤔",
+    "😅", "🫡", "😭", "😡", "📌", "📎", "🗓️", "📊"
+  ];
+
   const state = {
-    mode: "chat", // Dedicated internal chat first; Mail folders switch seamlessly to "mail"
+    mode: "chat",
+    sidebarCollapsed: localStorage.getItem("2bconnect_sidebar_collapsed") === "true",
     folder: "inbox",
     filter: "all",
     search: "",
     emails: [],
     selectedId: null,
     selectedEmail: null,
+    readSizeIdx: 1, // 0:sm, 1:md, 2:lg, 3:xl
     stats: null,
     colleagues: [],
     onlineUserIds: new Set([currentUser.id]),
+    calendarDate: new Date(),
     chat: {
       rooms: [],
-      filter: "all", // all | users | groups
+      filter: "all",
       search: "",
       selectedRoomId: null,
       messages: [],
       savedOnly: false,
+      pendingAttachment: null, // { name, mime, data }
       typingTimers: new Map(),
       lastTypingSentAt: 0,
     },
@@ -31,14 +42,19 @@
       connected: false,
     },
     profileDraftAvatar: undefined,
+    groupCreateIcon: null,
+    groupEditIcon: undefined,
     compose: {
       to: [],
       cc: [],
+      category: "general",
       parentId: null,
       expanded: false,
       savedSelection: null,
     },
   };
+
+  const READ_SIZE_CLASSES = ["prose-size-sm", "prose-size-md", "prose-size-lg", "prose-size-xl"];
 
   const FOLDER_TITLES = {
     inbox: "Inbox",
@@ -51,15 +67,15 @@
   const CATEGORY_META = {
     morning_report: {
       label: "Morning Plan",
-      classes: "bg-lime-500/12 text-[#d9e38c] border-[#d9e38c]/25",
+      classes: "bg-lime-500/12 text-lime-800 dark:text-[#d9e38c] border-lime-600/25 dark:border-[#d9e38c]/25",
     },
     eod_report: {
       label: "EOD Report",
-      classes: "bg-amber-500/12 text-[#fb923c] border-amber-500/25",
+      classes: "bg-amber-500/12 text-amber-800 dark:text-[#fb923c] border-amber-500/25",
     },
     general: {
       label: "General",
-      classes: "bg-white/[0.06] text-[#b6b0ab] border-white/15",
+      classes: "bg-stone-500/10 text-stone-600 dark:text-[#b6b0ab] border-stone-500/20",
     },
   };
 
@@ -80,7 +96,7 @@
     const escaped = escapeHtml(text);
     return escaped.replace(
       /(https?:\/\/[^\s<]+)/g,
-      '<a href="$1" target="_blank" rel="noopener noreferrer" class="underline text-[#d9e38c]">$1</a>'
+      '<a href="$1" target="_blank" rel="noopener noreferrer" class="underline text-orange-600 dark:text-[#d9e38c]">$1</a>'
     );
   }
 
@@ -210,6 +226,22 @@
     return res.json();
   }
 
+  function applySidebarCollapsedUI() {
+    const sidebar = document.getElementById("sidebar");
+    const icon = document.getElementById("sidebar-collapse-icon");
+    sidebar.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    if (icon) {
+      icon.setAttribute("data-lucide", state.sidebarCollapsed ? "panel-left-open" : "panel-left-close");
+      refreshIcons();
+    }
+  }
+
+  function updateOnlineCounterUI() {
+    // Show 0 online if no one else is active other than the user itself
+    const othersOnline = Array.from(state.onlineUserIds).filter((uid) => uid !== currentUser.id).length;
+    document.getElementById("online-count-pill").textContent = `${othersOnline} online`;
+  }
+
   function updateUnreadBadgesUI() {
     const mailUnread = state.stats?.unread_count || 0;
     const chatUnread = state.chat.rooms.reduce((acc, r) => acc + (r.unread_count || 0), 0);
@@ -231,13 +263,33 @@
     }
 
     const total = mailUnread + chatUnread;
-    const brand = window.APP_CONFIG?.workspaceBrand || "ToBe Innovations";
-    document.title = total > 0 ? `(${total}) ${brand}` : `${brand} — Internal Chat & Mail`;
+    document.title = total > 0 ? `(${total}) 2bCONNECT` : `2bCONNECT — Internal Chat & Mail`;
+  }
+
+  function closeActiveChatScreen() {
+    state.chat.selectedRoomId = null;
+    state.chat.messages = [];
+    state.chat.savedOnly = false;
+    document.getElementById("chat-empty").classList.remove("hidden");
+    document.getElementById("chat-active").classList.add("hidden");
+    document.getElementById("chat-active").classList.remove("flex");
+    if (window.innerWidth < 1024) {
+      document.getElementById("chat-thread-pane").classList.add("hidden");
+      document.getElementById("chat-list-pane").classList.remove("hidden");
+    }
   }
 
   function setMode(mode) {
     state.mode = mode;
     const isMail = mode === "mail";
+
+    if (isMail) {
+      // Close chat screen when switching to Mail so Chat opens empty next time
+      closeActiveChatScreen();
+    } else {
+      // Always start Chat screen empty until user clicks a person or group
+      closeActiveChatScreen();
+    }
 
     document.getElementById("mail-workspace").classList.toggle("hidden", !isMail);
     document.getElementById("mail-workspace").classList.toggle("flex", isMail);
@@ -245,7 +297,6 @@
     document.getElementById("chat-workspace").classList.toggle("flex", !isMail);
 
     updateNavStyles();
-
     if (!isMail) {
       renderChatLists();
     }
@@ -257,7 +308,6 @@
     applyAvatarElement(document.getElementById("user-avatar"), currentUser);
     document.getElementById("user-fullname").textContent = currentUser.full_name;
     document.getElementById("user-role").textContent = currentUser.role;
-    document.getElementById("user-email").textContent = currentUser.internal_email;
     document.getElementById("user-admin-badge").classList.toggle("hidden", !currentUser.is_admin);
     document.getElementById("admin-nav-wrap").classList.toggle("hidden", !currentUser.is_admin);
   }
@@ -269,7 +319,7 @@
     }
   }
 
-  // ==================== MAIL STATS & LIST ====================
+  // ==================== MAIL STATS, FILTERS & LIST ====================
   async function loadStats() {
     const stats = await api("/api/emails/stats");
     state.stats = stats;
@@ -287,42 +337,74 @@
     document.getElementById("badge-starred").textContent = stats.starred_count;
     document.getElementById("badge-trash").textContent = stats.trash_count;
 
-    document.getElementById("stat-week-reports").textContent = stats.reports_this_week;
     document.getElementById("stat-unread").textContent = stats.unread_count;
+    document.getElementById("calendar-btn-label").textContent = new Date().toLocaleDateString([], {
+      month: "short",
+      day: "numeric",
+    });
 
     updateUnreadBadgesUI();
+  }
+
+  function updateMailFilterChipVisibility() {
+    const chips = document.querySelectorAll(".filter-chip");
+    chips.forEach((chip) => {
+      const f = chip.dataset.filter;
+      let visible = true;
+      if (state.folder === "daily_reports" && f === "general") {
+        visible = false;
+      } else if (state.folder === "sent" && (f === "morning_report" || f === "eod_report" || f === "general")) {
+        visible = false;
+      }
+      chip.classList.toggle("hidden", !visible);
+    });
   }
 
   function updateNavStyles() {
     document.querySelectorAll(".folder-btn").forEach((btn) => {
       const active = state.mode === "mail" && btn.dataset.folder === state.folder;
-      btn.classList.toggle("bg-white/[0.11]", active);
-      btn.classList.toggle("text-white", active);
+      btn.classList.toggle("bg-stone-900/10", active);
+      btn.classList.toggle("dark:bg-white/[0.11]", active);
+      btn.classList.toggle("text-stone-900", active);
+      btn.classList.toggle("dark:text-white", active);
       btn.classList.toggle("border", active);
-      btn.classList.toggle("border-white/[0.12]", active);
-      btn.classList.toggle("text-[#a69f9a]", !active);
-      btn.classList.toggle("hover:bg-white/[0.05]", !active);
-      btn.classList.toggle("hover:text-white", !active);
+      btn.classList.toggle("border-stone-900/10", active);
+      btn.classList.toggle("dark:border-white/[0.12]", active);
+      btn.classList.toggle("text-stone-600", !active);
+      btn.classList.toggle("dark:text-[#a69f9a]", !active);
+      btn.classList.toggle("hover:bg-stone-200/60", !active);
+      btn.classList.toggle("dark:hover:bg-white/[0.05]", !active);
     });
 
     const chatBtn = document.getElementById("nav-chat-btn");
     const chatActive = state.mode === "chat";
-    chatBtn.classList.toggle("bg-white/[0.11]", chatActive);
-    chatBtn.classList.toggle("text-white", chatActive);
+    chatBtn.classList.toggle("bg-stone-900/10", chatActive);
+    chatBtn.classList.toggle("dark:bg-white/[0.11]", chatActive);
+    chatBtn.classList.toggle("text-stone-900", chatActive);
+    chatBtn.classList.toggle("dark:text-white", chatActive);
     chatBtn.classList.toggle("border", chatActive);
-    chatBtn.classList.toggle("border-white/[0.12]", chatActive);
-    chatBtn.classList.toggle("text-[#a69f9a]", !chatActive);
-    chatBtn.classList.toggle("hover:bg-white/[0.05]", !chatActive);
-    chatBtn.classList.toggle("hover:text-white", !chatActive);
+    chatBtn.classList.toggle("border-stone-900/10", chatActive);
+    chatBtn.classList.toggle("dark:border-white/[0.12]", chatActive);
+    chatBtn.classList.toggle("text-stone-600", !chatActive);
+    chatBtn.classList.toggle("dark:text-[#a69f9a]", !chatActive);
+    chatBtn.classList.toggle("hover:bg-stone-200/60", !chatActive);
+    chatBtn.classList.toggle("dark:hover:bg-white/[0.05]", !chatActive);
+
+    updateMailFilterChipVisibility();
 
     document.querySelectorAll(".filter-chip").forEach((chip) => {
       const active = chip.dataset.filter === state.filter;
-      chip.classList.toggle("bg-white", active);
-      chip.classList.toggle("text-[#121214]", active);
+      chip.classList.toggle("bg-stone-900", active);
+      chip.classList.toggle("dark:bg-white", active);
+      chip.classList.toggle("text-white", active);
+      chip.classList.toggle("dark:text-[#121214]", active);
       chip.classList.toggle("shadow-sm", active);
-      chip.classList.toggle("bg-white/[0.055]", !active);
-      chip.classList.toggle("text-[#b6b0ab]", !active);
-      chip.classList.toggle("hover:bg-white/[0.1]", !active);
+      chip.classList.toggle("bg-stone-200/70", !active);
+      chip.classList.toggle("dark:bg-white/[0.055]", !active);
+      chip.classList.toggle("text-stone-700", !active);
+      chip.classList.toggle("dark:text-[#b6b0ab]", !active);
+      chip.classList.toggle("hover:bg-stone-300/70", !active);
+      chip.classList.toggle("dark:hover:bg-white/[0.1]", !active);
     });
 
     document.getElementById("folder-title").textContent = FOLDER_TITLES[state.folder] || "Inbox";
@@ -346,7 +428,6 @@
 
     const emails = await api(`/api/emails?${params.toString()}`);
     state.emails = emails;
-    document.getElementById("folder-subtitle-count").textContent = emails.length;
 
     if (!preserveSelection || !emails.some((e) => e.id === state.selectedId)) {
       state.selectedId = null;
@@ -362,11 +443,11 @@
     if (state.emails.length === 0) {
       listEl.innerHTML = `
         <div class="p-10 text-center space-y-2 animate-fade-slide">
-          <div class="w-11 h-11 mx-auto rounded-xl bg-white/[0.05] flex items-center justify-center text-stone-400">
+          <div class="w-11 h-11 mx-auto rounded-xl bg-stone-200/70 dark:bg-white/[0.05] flex items-center justify-center text-stone-400">
             <i data-lucide="inbox" class="w-5 h-5"></i>
           </div>
-          <div class="text-sm font-medium text-stone-200">No messages here</div>
-          <p class="text-xs text-stone-400">Try clearing filters or compose a new report.</p>
+          <div class="text-sm font-medium text-stone-700 dark:text-stone-200">No messages here</div>
+          <p class="text-xs text-stone-400">Try clearing filters or compose a new message.</p>
         </div>
       `;
       refreshIcons();
@@ -377,16 +458,13 @@
       .map((email) => {
         const isSelected = email.id === state.selectedId;
         const cat = CATEGORY_META[email.category] || CATEGORY_META.general;
+        const isOutgoingFolder = state.folder === "sent" || state.folder === "daily_reports";
         const displayParty =
-          state.folder === "sent" && email.recipient_users?.length
+          isOutgoingFolder && email.recipient_users?.length
             ? `To: ${email.recipient_users.map((u) => u.full_name).join(", ")}`
             : email.sender.full_name;
-        const displayAddr =
-          state.folder === "sent"
-            ? email.recipient_emails.join(", ")
-            : email.sender.internal_email;
         const avatarUser =
-          state.folder === "sent" && email.recipient_users?.[0]
+          isOutgoingFolder && email.recipient_users?.[0]
             ? email.recipient_users[0]
             : email.sender;
 
@@ -395,8 +473,8 @@
             data-email-id="${email.id}"
             class="email-row group relative px-4 py-3.5 cursor-pointer transition-all ${
               isSelected
-                ? "bg-white/[0.09] border-l-2 border-l-[#d9e38c]"
-                : "hover:bg-white/[0.045] border-l-2 border-l-transparent"
+                ? "bg-stone-900/[0.07] dark:bg-white/[0.09] border-l-2 border-l-stone-900 dark:border-l-[#d9e38c]"
+                : "hover:bg-stone-100/80 dark:hover:bg-white/[0.045] border-l-2 border-l-transparent"
             }"
           >
             <div class="flex items-start gap-3">
@@ -408,7 +486,7 @@
                 </div>
                 ${
                   !email.is_read
-                    ? `<span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-[#171618]"></span>`
+                    ? `<span class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white dark:ring-[#171618]"></span>`
                     : ""
                 }
               </div>
@@ -416,7 +494,7 @@
               <div class="min-w-0 flex-1 space-y-1">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-xs truncate ${
-                    !email.is_read ? "font-bold text-white" : "font-medium text-stone-200"
+                    !email.is_read ? "font-bold text-stone-900 dark:text-white" : "font-medium text-stone-700 dark:text-stone-200"
                   }">
                     ${escapeHtml(displayParty)}
                   </span>
@@ -425,13 +503,9 @@
                   </span>
                 </div>
 
-                <div class="text-[11px] font-mono text-stone-500 truncate">
-                  ${escapeHtml(displayAddr)}
-                </div>
-
                 <div class="flex items-center gap-2">
                   <span class="text-xs truncate flex-1 ${
-                    !email.is_read ? "font-semibold text-white" : "font-medium text-stone-300"
+                    !email.is_read ? "font-semibold text-stone-900 dark:text-white" : "font-medium text-stone-700 dark:text-stone-300"
                   }">
                     ${escapeHtml(email.subject)}
                   </span>
@@ -443,14 +517,14 @@
                   } shrink-0">
                     ${escapeHtml(cat.label)}
                   </span>
-                  <p class="text-[11px] text-stone-400 truncate flex-1">
+                  <p class="text-[11px] text-stone-500 dark:text-stone-400 truncate flex-1">
                     ${escapeHtml(email.snippet)}
                   </p>
                   <button
                     type="button"
                     data-row-star="${email.id}"
                     title="Star (protects from auto-delete)"
-                    class="p-1 rounded hover:bg-white/10 transition-opacity ${
+                    class="p-1 rounded hover:bg-stone-200/70 dark:hover:bg-white/10 transition-opacity ${
                       email.is_starred
                         ? "text-amber-400 opacity-100"
                         : "text-stone-400 opacity-0 group-hover:opacity-100"
@@ -520,11 +594,17 @@
       .map((addr) => {
         const u = userByEmail.get(addr);
         const label = u ? `${u.full_name} <${addr}>` : addr;
-        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-white/[0.08] text-[#e5e0dc]">${escapeHtml(
+        return `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono bg-stone-200/80 dark:bg-white/[0.08] text-stone-800 dark:text-[#e5e0dc]">${escapeHtml(
           label
         )}</span>`;
       })
       .join("");
+  }
+
+  function applyReadingBodySize() {
+    const bodyEl = document.getElementById("detail-body");
+    READ_SIZE_CLASSES.forEach((cls) => bodyEl.classList.remove(cls));
+    bodyEl.classList.add(READ_SIZE_CLASSES[state.readSizeIdx] || "prose-size-md");
   }
 
   function renderReadingPane(email, parent = null) {
@@ -570,6 +650,7 @@
     }
 
     document.getElementById("detail-body").innerHTML = email.body_html;
+    applyReadingBodySize();
 
     const parentWrap = document.getElementById("detail-parent-wrap");
     if (parent) {
@@ -630,14 +711,54 @@
     loadStats();
   }
 
+  // ==================== MONTHLY CALENDAR MODAL ====================
+  function renderCalendar() {
+    const dt = state.calendarDate;
+    const year = dt.getFullYear();
+    const month = dt.getMonth();
+    const today = new Date();
+
+    document.getElementById("calendar-month-title").textContent = dt.toLocaleDateString([], {
+      month: "long",
+      year: "numeric",
+    });
+
+    const firstDayIdx = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+    const cells = [];
+    for (let i = 0; i < firstDayIdx; i++) {
+      cells.push(`<div class="h-9"></div>`);
+    }
+    for (let day = 1; day <= daysInMonth; day++) {
+      const isToday =
+        day === today.getDate() && month === today.getMonth() && year === today.getFullYear();
+      cells.push(`
+        <div class="h-9 flex items-center justify-center rounded-xl font-medium ${
+          isToday
+            ? "bg-orange-500 text-white font-bold shadow-md ring-2 ring-orange-400/50"
+            : "text-stone-700 dark:text-[#e5e0dc] hover:bg-stone-200/60 dark:hover:bg-white/[0.07]"
+        }">
+          ${day}
+        </div>
+      `);
+    }
+    document.getElementById("calendar-grid").innerHTML = cells.join("");
+    refreshIcons();
+  }
+
   // ==================== CHAT: ALL USERS + GROUPS ====================
   function updateChatFilterStyles() {
     document.querySelectorAll(".chat-filter-chip").forEach((chip) => {
       const active = chip.dataset.chatFilter === state.chat.filter;
-      chip.classList.toggle("bg-white", active);
-      chip.classList.toggle("text-[#121214]", active);
-      chip.classList.toggle("bg-white/[0.055]", !active);
-      chip.classList.toggle("text-[#b6b0ab]", !active);
+      chip.classList.toggle("bg-stone-900", active);
+      chip.classList.toggle("dark:bg-white", active);
+      chip.classList.toggle("text-white", active);
+      chip.classList.toggle("dark:text-[#121214]", active);
+      chip.classList.toggle("bg-stone-200/70", !active);
+      chip.classList.toggle("dark:bg-white/[0.055]", !active);
+      chip.classList.toggle("text-stone-700", !active);
+      chip.classList.toggle("dark:text-[#b6b0ab]", !active);
     });
   }
 
@@ -662,6 +783,11 @@
     );
   }
 
+  function isGroupAdmin(room) {
+    if (!room || room.room_type !== "group") return false;
+    return room.owner_id === currentUser.id || room.created_by === currentUser.id;
+  }
+
   function renderChatLists() {
     updateChatFilterStyles();
     const term = state.chat.search.trim().toLowerCase();
@@ -671,21 +797,17 @@
     usersSection.classList.toggle("hidden", state.chat.filter === "groups");
     groupsSection.classList.toggle("hidden", state.chat.filter === "users");
 
-    // 1. Render All Users (Middle Partition)
+    // 1. Render All Registered Users (NO email under names!)
     const dirEl = document.getElementById("chat-colleagues-list");
     const people = state.colleagues.filter((u) => {
       if (u.id === currentUser.id) return false;
       if (!term) return true;
-      return (
-        u.full_name.toLowerCase().includes(term) ||
-        u.internal_email.includes(term) ||
-        u.role.toLowerCase().includes(term)
-      );
+      return u.full_name.toLowerCase().includes(term) || u.role.toLowerCase().includes(term);
     });
     document.getElementById("chat-users-count").textContent = people.length;
 
     if (people.length === 0) {
-      dirEl.innerHTML = `<div class="text-xs text-stone-500 px-2 py-3">No other users registered yet. Invite teammates to register at /register or add them via Admin Controls.</div>`;
+      dirEl.innerHTML = `<div class="text-xs text-stone-500 px-2 py-3">No other users registered yet.</div>`;
     } else {
       dirEl.innerHTML = people
         .map((u) => {
@@ -694,8 +816,10 @@
           const isSelected = dmRoom && dmRoom.id === state.chat.selectedRoomId;
           const unread = dmRoom?.unread_count || 0;
           const subtitle = dmRoom?.last_message
-            ? `${dmRoom.last_message.sender.id === currentUser.id ? "You: " : ""}${dmRoom.last_message.content}`
-            : `${u.role} • ${u.internal_email}`;
+            ? `${dmRoom.last_message.sender.id === currentUser.id ? "You: " : ""}${
+                dmRoom.last_message.content || (dmRoom.last_message.attachment_name ? `📎 ${dmRoom.last_message.attachment_name}` : "")
+              }`
+            : u.role;
 
           return `
             <button
@@ -703,8 +827,8 @@
               data-dm-user-id="${u.id}"
               class="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl transition-all text-left ${
                 isSelected
-                  ? "bg-white/[0.11] border border-white/[0.14]"
-                  : "hover:bg-white/[0.05] border border-transparent"
+                  ? "bg-stone-900/[0.08] dark:bg-white/[0.11] border border-stone-900/10 dark:border-white/[0.14]"
+                  : "hover:bg-stone-200/60 dark:hover:bg-white/[0.05] border border-transparent"
               }"
             >
               <div class="relative shrink-0">
@@ -712,25 +836,25 @@
                   u.avatar_url ? "transparent" : u.avatar_color
                 )}">${renderAvatarInner(u)}</div>
                 <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${
-                  online ? "bg-emerald-400" : "bg-stone-500"
-                } ring-2 ring-[#171618]"></span>
+                  online ? "bg-emerald-400" : "bg-stone-400 dark:bg-stone-500"
+                } ring-2 ring-white dark:ring-[#171618]"></span>
               </div>
               <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-xs font-semibold text-[#f7f5f3] truncate flex items-center gap-1.5">
+                  <span class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate flex items-center gap-1.5">
                     <span>${escapeHtml(u.full_name)}</span>
                     ${
                       u.is_admin
-                        ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-[#d9e38c]/20 text-[#d9e38c]">Admin</span>`
+                        ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 dark:bg-[#d9e38c]/20 text-amber-800 dark:text-[#d9e38c]">Admin</span>`
                         : ""
                     }
                   </span>
-                  <span class="text-[10px] font-mono ${online ? "text-emerald-400" : "text-stone-500"} shrink-0">
+                  <span class="text-[10px] font-mono ${online ? "text-emerald-600 dark:text-emerald-400" : "text-stone-400 dark:text-stone-500"} shrink-0">
                     ${online ? "Online" : "Offline"}
                   </span>
                 </div>
                 <div class="flex items-center justify-between gap-2 mt-0.5">
-                  <p class="text-[11px] text-[#a69f9a] truncate flex-1">${escapeHtml(subtitle)}</p>
+                  <p class="text-[11px] text-stone-500 dark:text-[#a69f9a] truncate flex-1">${escapeHtml(subtitle)}</p>
                   ${
                     unread > 0
                       ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-orange-500 text-white shrink-0">${unread}</span>`
@@ -769,19 +893,21 @@
       return (
         room.name.toLowerCase().includes(term) ||
         (room.description || "").toLowerCase().includes(term) ||
-        room.members.some((m) => m.internal_email.includes(term) || m.full_name.toLowerCase().includes(term))
+        room.members.some((m) => m.full_name.toLowerCase().includes(term))
       );
     });
     document.getElementById("chat-groups-count").textContent = groups.length;
 
     if (groups.length === 0) {
-      listEl.innerHTML = `<div class="p-3 text-xs text-stone-500">No groups found. Click "+ Group" to start one.</div>`;
+      listEl.innerHTML = `<div class="p-3 text-xs text-stone-500">No groups found. Click "+ Group" to create one.</div>`;
     } else {
       listEl.innerHTML = groups
         .map((room) => {
           const isSelected = room.id === state.chat.selectedRoomId;
           const preview = room.last_message
-            ? `${room.last_message.sender.id === currentUser.id ? "You: " : `${room.last_message.sender.full_name}: `}${room.last_message.content}`
+            ? `${room.last_message.sender.id === currentUser.id ? "You: " : `${room.last_message.sender.full_name}: `}${
+                room.last_message.content || (room.last_message.attachment_name ? `📎 ${room.last_message.attachment_name}` : "")
+              }`
             : `${room.members.length} members`;
 
           return `
@@ -789,21 +915,27 @@
               data-room-id="${room.id}"
               class="chat-room-row px-3 py-2.5 rounded-2xl cursor-pointer transition-all ${
                 isSelected
-                  ? "bg-white/[0.11] border border-white/[0.14]"
-                  : "hover:bg-white/[0.05] border border-transparent"
+                  ? "bg-stone-900/[0.08] dark:bg-white/[0.11] border border-stone-900/10 dark:border-white/[0.14]"
+                  : "hover:bg-stone-200/60 dark:hover:bg-white/[0.05] border border-transparent"
               }"
             >
               <div class="flex items-center gap-3">
-                <div class="w-9 h-9 rounded-2xl bg-white/10 text-[#d9e38c] border border-white/10 flex items-center justify-center font-display font-bold text-xs shrink-0">#</div>
+                <div class="w-9 h-9 rounded-2xl bg-stone-800 dark:bg-white/10 text-white dark:text-[#d9e38c] border border-white/10 flex items-center justify-center font-display font-bold text-xs shrink-0 overflow-hidden">
+                  ${
+                    room.avatar_url
+                      ? `<img src="${escapeHtml(room.avatar_url)}" alt="${escapeHtml(room.name)}" class="w-full h-full object-cover" />`
+                      : "#"
+                  }
+                </div>
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(room.name)}</span>
+                    <span class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">${escapeHtml(room.name)}</span>
                     <span class="text-[10px] font-mono text-stone-400 shrink-0">${escapeHtml(
                       formatRelativeTime(room.last_message?.created_at || room.updated_at)
                     )}</span>
                   </div>
                   <div class="flex items-center justify-between gap-2 mt-0.5">
-                    <p class="text-[11px] text-[#a69f9a] truncate flex-1">${escapeHtml(preview)}</p>
+                    <p class="text-[11px] text-stone-500 dark:text-[#a69f9a] truncate flex-1">${escapeHtml(preview)}</p>
                     ${
                       room.unread_count > 0
                         ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-orange-500 text-white shrink-0">${room.unread_count}</span>`
@@ -827,33 +959,43 @@
     const avatar = document.getElementById("chat-header-avatar");
     const partner = getDirectPartner(room);
     if (room.room_type === "group") {
-      avatar.style.backgroundColor = "#2c292b";
-      avatar.textContent = "#";
+      if (room.avatar_url) {
+        avatar.style.backgroundColor = "transparent";
+        avatar.innerHTML = `<img src="${escapeHtml(room.avatar_url)}" alt="${escapeHtml(room.name)}" class="w-full h-full object-cover" />`;
+      } else {
+        avatar.style.backgroundColor = "#2c292b";
+        avatar.textContent = "#";
+      }
       document.getElementById("chat-header-title").textContent = room.name;
       document.getElementById("chat-header-subtitle").textContent =
         room.description || `${room.members.length} member${room.members.length === 1 ? "" : "s"}`;
-      const onlineMembers = room.members.filter((m) => state.onlineUserIds.has(m.id)).length;
-      document.getElementById("chat-header-status").textContent = `${onlineMembers} online`;
-      document.getElementById("chat-header-status").className = "text-[11px] font-medium text-emerald-400";
+      const otherOnlineMembers = room.members.filter(
+        (m) => m.id !== currentUser.id && state.onlineUserIds.has(m.id)
+      ).length;
+      document.getElementById("chat-header-status").textContent = `${otherOnlineMembers} online`;
+      document.getElementById("chat-header-status").className = "text-[11px] font-medium text-emerald-500";
     } else {
       applyAvatarElement(avatar, partner || currentUser);
       document.getElementById("chat-header-title").textContent = room.name;
-      document.getElementById("chat-header-subtitle").textContent = partner?.internal_email || "";
+      // Do NOT show email under colleague name in chat header
+      document.getElementById("chat-header-subtitle").textContent = partner?.role || "";
       const isOnline = partner ? state.onlineUserIds.has(partner.id) : false;
       document.getElementById("chat-header-status").textContent = isOnline ? "Online" : "Offline";
       document.getElementById("chat-header-status").className = isOnline
-        ? "text-[11px] font-medium text-emerald-400"
+        ? "text-[11px] font-medium text-emerald-500"
         : "text-[11px] font-medium text-stone-400";
     }
 
     const isGroup = room.room_type === "group";
+    const owner = isGroupAdmin(room);
+    document.getElementById("btn-group-settings").classList.toggle("hidden", !(isGroup && owner));
     document.getElementById("btn-group-members").classList.toggle("hidden", !isGroup);
     document.getElementById("btn-leave-group").classList.toggle("hidden", !isGroup);
 
     const savedBtn = document.getElementById("btn-chat-saved-filter");
     savedBtn.classList.toggle("bg-amber-500/20", state.chat.savedOnly);
     savedBtn.classList.toggle("border-amber-400/40", state.chat.savedOnly);
-    savedBtn.classList.toggle("text-amber-300", state.chat.savedOnly);
+    savedBtn.classList.toggle("text-amber-500", state.chat.savedOnly);
   }
 
   async function selectChatRoom(roomId) {
@@ -885,8 +1027,39 @@
     document.getElementById("chat-message-input").focus();
   }
 
+  function renderAttachmentHtml(msg, isOwn) {
+    if (!msg.attachment_data) return "";
+    const mime = msg.attachment_mime || "";
+    const name = msg.attachment_name || "Attachment";
+    if (mime.startsWith("image/")) {
+      return `
+        <div class="mt-1.5">
+          <a href="${escapeHtml(msg.attachment_data)}" download="${escapeHtml(name)}" target="_blank" rel="noopener noreferrer" class="block">
+            <img src="${escapeHtml(msg.attachment_data)}" alt="${escapeHtml(name)}" class="max-h-56 rounded-xl border border-black/10 dark:border-white/10 object-contain" />
+          </a>
+        </div>
+      `;
+    }
+    return `
+      <a
+        href="${escapeHtml(msg.attachment_data)}"
+        download="${escapeHtml(name)}"
+        class="mt-1.5 flex items-center gap-2 px-3 py-2 rounded-xl border ${
+          isOwn
+            ? "border-black/15 bg-black/5 text-[#121214]"
+            : "border-stone-300/60 dark:border-white/12 bg-stone-200/50 dark:bg-white/[0.06] text-stone-900 dark:text-[#f7f5f3]"
+        } text-xs hover:opacity-90"
+      >
+        <i data-lucide="file-text" class="w-4 h-4 shrink-0"></i>
+        <span class="truncate font-medium">${escapeHtml(name)}</span>
+        <i data-lucide="download" class="w-3.5 h-3.5 shrink-0 ml-auto"></i>
+      </a>
+    `;
+  }
+
   function renderChatMessages() {
     const feed = document.getElementById("chat-messages");
+    const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
     const items = state.chat.savedOnly
       ? state.chat.messages.filter((m) => m.is_saved)
       : state.chat.messages;
@@ -903,6 +1076,7 @@
     feed.innerHTML = items
       .map((msg) => {
         const isOwn = msg.sender.id === currentUser.id;
+        const canDeleteForEveryone = isOwn || (room && isGroupAdmin(room));
         return `
           <div class="group flex items-start gap-2.5 ${isOwn ? "flex-row-reverse" : ""} animate-fade-slide">
             <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white shrink-0 mt-0.5 overflow-hidden" style="background-color:${escapeHtml(
@@ -910,12 +1084,12 @@
             )}">${renderAvatarInner(msg.sender)}</div>
             <div class="max-w-[78%] sm:max-w-[70%] space-y-1 ${isOwn ? "items-end text-right" : ""}">
               <div class="flex items-center gap-2 text-[11px] ${isOwn ? "justify-end" : ""}">
-                <span class="font-semibold text-[#f7f5f3]">${escapeHtml(
+                <span class="font-semibold text-stone-900 dark:text-[#f7f5f3]">${escapeHtml(
                   isOwn ? "You" : msg.sender.full_name
                 )}</span>
                 ${
                   msg.sender.is_admin
-                    ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-[#d9e38c]/20 text-[#d9e38c]">Admin</span>`
+                    ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 dark:bg-[#d9e38c]/20 text-amber-800 dark:text-[#d9e38c]">Admin</span>`
                     : ""
                 }
                 <span class="font-mono text-[10px] text-stone-400">${escapeHtml(
@@ -923,7 +1097,7 @@
                 )}</span>
                 ${
                   msg.is_saved
-                    ? `<span class="text-[10px] text-amber-400 flex items-center gap-0.5" title="Protected from auto-delete"><i data-lucide="star" class="w-3 h-3 fill-amber-400"></i>Saved</span>`
+                    ? `<span class="text-[10px] text-amber-500 dark:text-amber-400 flex items-center gap-0.5" title="Protected from auto-delete & Clear Chat"><i data-lucide="star" class="w-3 h-3 fill-amber-400"></i>Saved</span>`
                     : ""
                 }
               </div>
@@ -931,27 +1105,42 @@
               <div class="flex items-center gap-1.5 ${isOwn ? "flex-row-reverse" : ""}">
                 <div class="inline-block text-left px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
                   isOwn
-                    ? "bg-white text-[#121214] rounded-tr-sm shadow-sm"
-                    : "bento-card text-[#f7f5f3] rounded-tl-sm"
-                }">${linkifyText(msg.content)}</div>
+                    ? "bg-stone-900 dark:bg-white text-white dark:text-[#121214] rounded-tr-sm shadow-sm"
+                    : "bento-card text-stone-900 dark:text-[#f7f5f3] rounded-tl-sm"
+                }">
+                  ${msg.content ? `<div>${linkifyText(msg.content)}</div>` : ""}
+                  ${renderAttachmentHtml(msg, isOwn)}
+                </div>
 
                 <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
                   <button
                     type="button"
                     data-save-msg="${msg.id}"
-                    title="${msg.is_saved ? "Unstar message" : "Star / Save (protected from auto-delete)"}"
-                    class="p-1.5 rounded-full hover:bg-white/10 ${msg.is_saved ? "text-amber-400" : "text-stone-400"}"
+                    title="${msg.is_saved ? "Unstar message" : "Star / Save (protected)"}"
+                    class="p-1.5 rounded-full hover:bg-stone-200/70 dark:hover:bg-white/10 ${msg.is_saved ? "text-amber-400" : "text-stone-400"}"
                   >
                     <i data-lucide="star" class="w-3.5 h-3.5 ${msg.is_saved ? "fill-amber-400" : ""}"></i>
                   </button>
                   <button
                     type="button"
-                    data-del-msg="${msg.id}"
-                    title="Delete message"
-                    class="p-1.5 rounded-full hover:bg-rose-500/15 text-stone-400 hover:text-rose-400"
+                    data-del-me="${msg.id}"
+                    title="Delete for me"
+                    class="p-1.5 rounded-full hover:bg-stone-200/70 dark:hover:bg-white/10 text-stone-400 hover:text-rose-400"
                   >
                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                   </button>
+                  ${
+                    canDeleteForEveryone
+                      ? `<button
+                          type="button"
+                          data-del-all="${msg.id}"
+                          title="Delete for everyone"
+                          class="px-2 py-1 rounded-full text-[10px] font-semibold border border-rose-500/30 text-rose-500 hover:bg-rose-500/15"
+                        >
+                          Unsend
+                        </button>`
+                      : ""
+                  }
                 </div>
               </div>
             </div>
@@ -970,18 +1159,29 @@
         const target = state.chat.messages.find((m) => m.id === mid);
         if (target) target.is_saved = res.is_saved;
         renderChatMessages();
-        showToast(res.is_saved ? "Message saved (protected from auto-delete)" : "Removed from saved");
+        showToast(res.is_saved ? "Message starred & protected" : "Removed from starred");
       });
     });
 
-    feed.querySelectorAll("[data-del-msg]").forEach((btn) => {
+    feed.querySelectorAll("[data-del-me]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const mid = Number(btn.dataset.delMsg);
+        const mid = Number(btn.dataset.delMe);
         await api(`/api/chat/messages/${mid}`, { method: "DELETE" });
         state.chat.messages = state.chat.messages.filter((m) => m.id !== mid);
         renderChatMessages();
         loadChatRooms();
-        showToast("Message deleted");
+        showToast("Deleted for you");
+      });
+    });
+
+    feed.querySelectorAll("[data-del-all]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const mid = Number(btn.dataset.delAll);
+        await api(`/api/chat/messages/${mid}?for_everyone=true`, { method: "DELETE" });
+        state.chat.messages = state.chat.messages.filter((m) => m.id !== mid);
+        renderChatMessages();
+        loadChatRooms();
+        showToast("Deleted for everyone");
       });
     });
   }
@@ -990,14 +1190,24 @@
     const roomId = state.chat.selectedRoomId;
     const input = document.getElementById("chat-message-input");
     const content = input.value.trim();
-    if (!roomId || !content) return;
+    const att = state.chat.pendingAttachment;
+    if (!roomId || (!content && !att)) return;
 
     input.value = "";
     input.style.height = "auto";
+    state.chat.pendingAttachment = null;
+    document.getElementById("chat-attachment-preview").classList.add("hidden");
+    document.getElementById("chat-file-input").value = "";
+
     try {
       const msg = await api(`/api/chat/rooms/${roomId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({
+          content,
+          attachment_name: att?.name || null,
+          attachment_mime: att?.mime || null,
+          attachment_data: att?.data || null,
+        }),
       });
       if (!state.chat.messages.some((m) => m.id === msg.id)) {
         state.chat.messages.push(msg);
@@ -1033,7 +1243,7 @@
       ]);
       if (onlineRes?.online_user_ids) {
         state.onlineUserIds = new Set(onlineRes.online_user_ids);
-        document.getElementById("online-count-pill").textContent = `${Math.max(1, state.onlineUserIds.size)} online`;
+        updateOnlineCounterUI();
       }
       if (state.mode === "chat" && state.chat.selectedRoomId) {
         const latestMsgs = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/messages`);
@@ -1069,7 +1279,6 @@
   }
 
   function connectWebSocket() {
-    // Never stay stuck showing "Connecting..." — if WS takes >2.5s or fails, fallback polling keeps sync live
     const connectTimeout = setTimeout(() => {
       if (!state.ws.connected) {
         updateSyncIndicator("Live Sync");
@@ -1116,7 +1325,7 @@
 
       if (data.type === "connected" || data.type === "presence") {
         state.onlineUserIds = new Set(data.online_user_ids || [currentUser.id]);
-        document.getElementById("online-count-pill").textContent = `${Math.max(1, state.onlineUserIds.size)} online`;
+        updateOnlineCounterUI();
         if (state.mode === "chat") {
           renderChatLists();
           const currentRoom = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
@@ -1127,13 +1336,9 @@
       } else if (data.type === "new_email") {
         const email = data.email;
         await loadStats();
-        if (
-          state.mode === "mail" &&
-          (state.folder === "inbox" || (state.folder === "daily_reports" && email.category !== "general"))
-        ) {
+        if (state.mode === "mail" && state.folder === "inbox") {
           if (!state.emails.some((e) => e.id === email.id)) {
             state.emails.unshift(email);
-            document.getElementById("folder-subtitle-count").textContent = state.emails.length;
             renderEmailList();
           }
         }
@@ -1177,12 +1382,13 @@
             room_type === "group"
               ? `${message.sender.full_name} in #${room_name}`
               : `Message from ${message.sender.full_name}`;
+          const previewText = message.content || (message.attachment_name ? `📎 ${message.attachment_name}` : "New message");
           const openChatFn = () => {
             setMode("chat");
             selectChatRoom(room_id);
           };
-          showToast(title, "info", openChatFn, message.content);
-          sendBrowserNotification(title, message.content, openChatFn);
+          showToast(title, "info", openChatFn, previewText);
+          sendBrowserNotification(title, previewText, openChatFn);
         }
       } else if (data.type === "chat_message_deleted") {
         if (state.chat.selectedRoomId === data.room_id) {
@@ -1204,9 +1410,7 @@
       } else if (data.type === "room_removed") {
         state.chat.rooms = state.chat.rooms.filter((r) => r.id !== data.room_id);
         if (state.chat.selectedRoomId === data.room_id) {
-          state.chat.selectedRoomId = null;
-          document.getElementById("chat-empty").classList.remove("hidden");
-          document.getElementById("chat-active").classList.add("hidden");
+          closeActiveChatScreen();
         }
         renderChatLists();
         updateUnreadBadgesUI();
@@ -1240,31 +1444,99 @@
     };
   }
 
-  // ==================== COMPOSE & AUTOCOMPLETE ====================
+  // ==================== COMPOSE (3 TEMPLATES: MORNING, EOD, GENERAL [DEFAULT]) ====================
+  function updateTemplateButtonsUI() {
+    document.querySelectorAll(".tpl-btn").forEach((btn) => {
+      const active = btn.dataset.templateBtn === state.compose.category;
+      btn.classList.toggle("bg-stone-900", active);
+      btn.classList.toggle("dark:bg-white", active);
+      btn.classList.toggle("text-white", active);
+      btn.classList.toggle("dark:text-[#121214]", active);
+      btn.classList.toggle("border-transparent", active);
+      btn.classList.toggle("bg-stone-100", !active);
+      btn.classList.toggle("dark:bg-white/[0.05]", !active);
+      btn.classList.toggle("text-stone-700", !active);
+      btn.classList.toggle("dark:text-[#d6d1cd]", !active);
+      btn.classList.toggle("border-stone-300/80", !active);
+      btn.classList.toggle("dark:border-white/12", !active);
+    });
+  }
+
+  function applyMorningTemplate() {
+    const today = formatTodayDate();
+    state.compose.category = "morning_report";
+    updateTemplateButtonsUI();
+    document.getElementById("compose-subject").value = `[Morning Plan] - ${today} - ${currentUser.full_name}`;
+    document.getElementById("compose-editor").innerHTML = `
+      <h3>Today's Primary Goals</h3>
+      <ul>
+        <li>Goal 1: </li>
+        <li>Goal 2: </li>
+      </ul>
+      <h3>Tasks Planned</h3>
+      <ol>
+        <li></li>
+        <li></li>
+      </ol>
+      <h3>Dependencies / Blockers</h3>
+      <ul>
+        <li>None at the moment.</li>
+      </ul>
+    `;
+  }
+
+  function applyEodTemplate() {
+    const today = formatTodayDate();
+    state.compose.category = "eod_report";
+    updateTemplateButtonsUI();
+    document.getElementById("compose-subject").value = `[EOD Report] - ${today} - ${currentUser.full_name}`;
+    document.getElementById("compose-editor").innerHTML = `
+      <h3>Tasks Completed Today</h3>
+      <ul>
+        <li></li>
+        <li></li>
+      </ul>
+      <h3>In-Progress Tasks</h3>
+      <ul>
+        <li></li>
+      </ul>
+      <h3>Plan for Tomorrow</h3>
+      <ol>
+        <li></li>
+      </ol>
+    `;
+  }
+
+  function applyGeneralTemplate() {
+    state.compose.category = "general";
+    updateTemplateButtonsUI();
+    const subjEl = document.getElementById("compose-subject");
+    if (subjEl.value.startsWith("[Morning Plan]") || subjEl.value.startsWith("[EOD Report]")) {
+      subjEl.value = "";
+    }
+  }
+
   function openCompose(options = {}) {
     state.compose.to = options.to ? [...options.to] : [];
     state.compose.cc = options.cc ? [...options.cc] : [];
     state.compose.parentId = options.parentId || null;
+    state.compose.category = options.category || "general";
 
     document.getElementById("compose-title").textContent = options.title || "New Internal Message";
     document.getElementById("compose-subject").value = options.subject || "";
-    document.getElementById("compose-category").value = options.category || "general";
     document.getElementById("compose-editor").innerHTML = options.bodyHtml || "";
     document.getElementById("compose-error").textContent = "";
     document.getElementById("to-input").value = "";
     document.getElementById("cc-input").value = "";
+    document.getElementById("editor-font-size").value = "3";
+    document.getElementById("editor-font-family").value = "Inter, sans-serif";
 
     const showCc = state.compose.cc.length > 0;
     document.getElementById("cc-row").classList.toggle("hidden", !showCc);
 
     renderChips("to");
     renderChips("cc");
-
-    if (options.template === "morning") {
-      applyMorningTemplate();
-    } else if (options.template === "eod") {
-      applyEodTemplate();
-    }
+    updateTemplateButtonsUI();
 
     document.getElementById("compose-modal").classList.remove("hidden");
     refreshIcons();
@@ -1285,61 +1557,16 @@
     document.getElementById("link-popover").classList.add("hidden");
   }
 
-  function applyMorningTemplate() {
-    const today = formatTodayDate();
-    document.getElementById("compose-category").value = "morning_report";
-    document.getElementById("compose-subject").value = `[Morning Plan] - ${today} - ${currentUser.full_name}`;
-    document.getElementById("compose-editor").innerHTML = `
-      <h3>Today's Primary Goals</h3>
-      <ul>
-        <li>Goal 1: </li>
-        <li>Goal 2: </li>
-      </ul>
-      <h3>Tasks Planned</h3>
-      <ol>
-        <li></li>
-        <li></li>
-      </ol>
-      <h3>Dependencies / Blockers</h3>
-      <ul>
-        <li>None at the moment.</li>
-      </ul>
-    `;
-    showToast("Morning Work Plan template inserted", "success");
-  }
-
-  function applyEodTemplate() {
-    const today = formatTodayDate();
-    document.getElementById("compose-category").value = "eod_report";
-    document.getElementById("compose-subject").value = `[EOD Report] - ${today} - ${currentUser.full_name}`;
-    document.getElementById("compose-editor").innerHTML = `
-      <h3>Tasks Completed Today</h3>
-      <ul>
-        <li></li>
-        <li></li>
-      </ul>
-      <h3>In-Progress Tasks</h3>
-      <ul>
-        <li></li>
-      </ul>
-      <h3>Plan for Tomorrow</h3>
-      <ol>
-        <li></li>
-      </ol>
-    `;
-    showToast("Evening EOD Report template inserted", "success");
-  }
-
   function renderChips(field) {
     const container = document.getElementById(`${field}-chips`);
     const list = state.compose[field];
     container.innerHTML = list
       .map(
         (u, idx) => `
-      <span class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-white/10 text-[#d9e38c] border border-white/15">
+      <span class="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full text-xs bg-stone-200/80 dark:bg-white/10 text-stone-800 dark:text-[#d9e38c] border border-stone-300/70 dark:border-white/15">
         <span class="font-medium">${escapeHtml(u.full_name || u.internal_email)}</span>
         <span class="font-mono text-[10px] opacity-75">&lt;${escapeHtml(u.internal_email)}&gt;</span>
-        <button type="button" data-remove-chip="${field}:${idx}" class="p-0.5 rounded-full hover:bg-white/10">
+        <button type="button" data-remove-chip="${field}:${idx}" class="p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10">
           <i data-lucide="x" class="w-3 h-3"></i>
         </button>
       </span>
@@ -1400,7 +1627,9 @@
           type="button"
           data-suggest-idx="${idx}"
           class="w-full px-3 py-2 flex items-center gap-2.5 text-left transition-colors ${
-            idx === activeIdx ? "bg-white/10 text-white" : "hover:bg-white/[0.06] text-[#d6d1cd]"
+            idx === activeIdx
+              ? "bg-stone-200/70 dark:bg-white/10 text-stone-900 dark:text-white"
+              : "hover:bg-stone-100 dark:hover:bg-white/[0.06] text-stone-700 dark:text-[#d6d1cd]"
           }"
         >
           <span class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
@@ -1410,7 +1639,7 @@
             <span class="block text-xs font-semibold truncate">${escapeHtml(u.full_name)} <span class="font-normal text-stone-400">(${escapeHtml(
             u.role
           )})</span></span>
-            <span class="block text-[11px] font-mono text-[#d9e38c] truncate">${escapeHtml(
+            <span class="block text-[11px] font-mono text-orange-600 dark:text-[#d9e38c] truncate">${escapeHtml(
               u.internal_email
             )}</span>
           </span>
@@ -1497,6 +1726,16 @@
     const linkPopover = document.getElementById("link-popover");
     const linkInput = document.getElementById("link-url-input");
 
+    document.getElementById("editor-font-family").addEventListener("change", (e) => {
+      editor.focus();
+      document.execCommand("fontName", false, e.target.value);
+    });
+
+    document.getElementById("editor-font-size").addEventListener("change", (e) => {
+      editor.focus();
+      document.execCommand("fontSize", false, e.target.value);
+    });
+
     document.querySelectorAll("[data-editor-cmd]").forEach((btn) => {
       btn.addEventListener("mousedown", (e) => {
         e.preventDefault();
@@ -1569,7 +1808,7 @@
     const cc_emails = state.compose.cc.map((u) => u.internal_email);
     const subject = document.getElementById("compose-subject").value.trim();
     const body_html = document.getElementById("compose-editor").innerHTML.trim();
-    const category = document.getElementById("compose-category").value;
+    const category = state.compose.category || "general";
 
     if (recipient_emails.length === 0) {
       errEl.textContent = "Please add at least one colleague in To.";
@@ -1603,7 +1842,10 @@
       });
       closeCompose();
       showToast("Delivered internally!", "success");
-      await Promise.all([loadStats(), loadEmails(true)]);
+      await loadStats();
+      if (state.mode === "mail") {
+        await loadEmails(true);
+      }
     } catch (err) {
       errEl.textContent = err.message;
     } finally {
@@ -1660,27 +1902,31 @@
     });
   }
 
-  // ==================== GROUP MODALS ====================
+  // ==================== GROUP MODALS (Strict Group Admin Permissions) ====================
   function openCreateGroupModal() {
     document.getElementById("group-form").reset();
     document.getElementById("group-error").classList.add("hidden");
+    state.groupCreateIcon = null;
+    const prev = document.getElementById("group-create-icon-preview");
+    prev.textContent = "#";
+
     const checklist = document.getElementById("group-member-checklist");
     const others = state.colleagues.filter((u) => u.id !== currentUser.id);
 
     if (others.length === 0) {
-      checklist.innerHTML = `<div class="text-xs text-stone-400 py-2">No other colleagues yet — you can still create the group and add members later.</div>`;
+      checklist.innerHTML = `<div class="text-xs text-stone-400 py-2">No other colleagues yet — you can create the group and add members later.</div>`;
     } else {
       checklist.innerHTML = others
         .map(
           (u) => `
-        <label class="flex items-center gap-2.5 px-3 py-2 rounded-2xl border border-white/[0.08] hover:bg-white/[0.05] cursor-pointer">
+        <label class="flex items-center gap-2.5 px-3 py-2 rounded-2xl border border-stone-200/70 dark:border-white/[0.08] hover:bg-stone-100 dark:hover:bg-white/[0.05] cursor-pointer">
           <input type="checkbox" value="${u.id}" class="group-member-cb w-4 h-4 rounded" />
           <span class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
             u.avatar_url ? "transparent" : u.avatar_color
           )}">${renderAvatarInner(u)}</span>
           <span class="min-w-0 flex-1">
-            <span class="block text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</span>
-            <span class="block text-[10px] font-mono text-[#a69f9a] truncate">${escapeHtml(u.internal_email)}</span>
+            <span class="block text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</span>
+            <span class="block text-[10px] text-stone-500 dark:text-[#a69f9a] truncate">${escapeHtml(u.role)}</span>
           </span>
         </label>
       `
@@ -1691,78 +1937,114 @@
     refreshIcons();
   }
 
+  function openGroupSettingsModal() {
+    const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
+    if (!room || !isGroupAdmin(room)) return;
+
+    document.getElementById("group-settings-error").classList.add("hidden");
+    state.groupEditIcon = room.avatar_url || null;
+    const prev = document.getElementById("group-edit-icon-preview");
+    if (state.groupEditIcon) {
+      prev.innerHTML = `<img src="${escapeHtml(state.groupEditIcon)}" class="w-full h-full object-cover" />`;
+    } else {
+      prev.textContent = "#";
+    }
+    document.getElementById("group-edit-name").value = room.name;
+    document.getElementById("group-edit-desc").value = room.description || "";
+    document.getElementById("group-settings-modal").classList.remove("hidden");
+    refreshIcons();
+  }
+
   function openGroupMembersModal() {
     const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
     if (!room || room.room_type !== "group") return;
 
+    const owner = isGroupAdmin(room);
     const currentIds = new Set(room.members.map((m) => m.id));
+
     document.getElementById("members-current-list").innerHTML = room.members
-      .map(
-        (m) => `
+      .map((m) => {
+        const isRoomOwner = m.id === room.owner_id || m.id === room.created_by;
+        return `
       <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bento-card">
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 overflow-hidden" style="background-color:${escapeHtml(
             m.avatar_url ? "transparent" : m.avatar_color
           )}">${renderAvatarInner(m)}</span>
           <div class="min-w-0">
-            <div class="text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(m.full_name)}</div>
-            <div class="text-[10px] font-mono text-stone-400 truncate">${escapeHtml(m.internal_email)}</div>
+            <div class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate flex items-center gap-1.5">
+              <span>${escapeHtml(m.full_name)}</span>
+              ${isRoomOwner ? `<span class="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-500/20 dark:bg-[#d9e38c]/20 text-amber-800 dark:text-[#d9e38c]">Group Admin</span>` : ""}
+            </div>
+            <div class="text-[10px] text-stone-500 dark:text-stone-400 truncate">${escapeHtml(m.role)}</div>
           </div>
         </div>
         ${
-          m.id !== currentUser.id
-            ? `<button type="button" data-remove-member="${m.id}" class="text-[11px] px-2.5 py-1 rounded-full border border-rose-500/30 text-rose-400 hover:bg-rose-500/10">Remove</button>`
-            : `<span class="text-[10px] font-mono text-stone-400">You</span>`
+          owner && m.id !== currentUser.id && !isRoomOwner
+            ? `<button type="button" data-remove-member="${m.id}" class="text-[11px] px-2.5 py-1 rounded-full border border-rose-500/30 text-rose-500 hover:bg-rose-500/10">Remove</button>`
+            : m.id === currentUser.id
+            ? `<span class="text-[10px] font-mono text-stone-400">You</span>`
+            : ""
         }
       </div>
-    `
-      )
+    `;
+      })
       .join("");
 
-    const nonMembers = state.colleagues.filter((u) => !currentIds.has(u.id));
-    const addList = document.getElementById("members-add-list");
-    if (nonMembers.length === 0) {
-      addList.innerHTML = `<div class="text-xs text-stone-400">All registered colleagues are already in this group.</div>`;
-    } else {
-      addList.innerHTML = nonMembers
-        .map(
-          (u) => `
-        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border border-white/[0.08]">
-          <div class="min-w-0">
-            <div class="text-xs font-semibold text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</div>
-            <div class="text-[10px] font-mono text-stone-400 truncate">${escapeHtml(u.internal_email)}</div>
+    // Only group admin sees the Add Participants section
+    const addSection = document.getElementById("members-add-section");
+    addSection.classList.toggle("hidden", !owner);
+
+    if (owner) {
+      const nonMembers = state.colleagues.filter((u) => !currentIds.has(u.id));
+      const addList = document.getElementById("members-add-list");
+      if (nonMembers.length === 0) {
+        addList.innerHTML = `<div class="text-xs text-stone-400">All registered colleagues are already in this group.</div>`;
+      } else {
+        addList.innerHTML = nonMembers
+          .map(
+            (u) => `
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border border-stone-200/70 dark:border-white/[0.08]">
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] truncate">${escapeHtml(u.full_name)}</div>
+              <div class="text-[10px] text-stone-500 dark:text-stone-400 truncate">${escapeHtml(u.role)}</div>
+            </div>
+            <button type="button" data-add-member="${u.id}" class="cta-pill text-[11px] px-3 py-1 rounded-full font-semibold">Add</button>
           </div>
-          <button type="button" data-add-member="${u.id}" class="cta-pill text-[11px] px-3 py-1 rounded-full font-semibold">Add</button>
-        </div>
-      `
-        )
-        .join("");
-    }
+        `
+          )
+          .join("");
+      }
 
-    document.querySelectorAll("[data-add-member]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await api(`/api/chat/groups/${room.id}/members`, {
-          method: "POST",
-          body: JSON.stringify({ user_ids: [Number(btn.dataset.addMember)] }),
-        });
-        await loadChatRooms();
-        openGroupMembersModal();
-      });
-    });
-
-    document.querySelectorAll("[data-remove-member]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        try {
-          await api(`/api/chat/groups/${room.id}/members/${Number(btn.dataset.removeMember)}`, {
-            method: "DELETE",
+      document.querySelectorAll("[data-add-member]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const includeHistory = document.getElementById("members-include-history").checked;
+          await api(`/api/chat/groups/${room.id}/members`, {
+            method: "POST",
+            body: JSON.stringify({
+              user_ids: [Number(btn.dataset.addMember)],
+              include_history: includeHistory,
+            }),
           });
           await loadChatRooms();
           openGroupMembersModal();
-        } catch (err) {
-          showToast(err.message, "error");
-        }
+        });
       });
-    });
+
+      document.querySelectorAll("[data-remove-member]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          try {
+            await api(`/api/chat/groups/${room.id}/members/${Number(btn.dataset.removeMember)}`, {
+              method: "DELETE",
+            });
+            await loadChatRooms();
+            openGroupMembersModal();
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        });
+      });
+    }
 
     document.getElementById("members-modal").classList.remove("hidden");
   }
@@ -1781,17 +2063,15 @@
             u.avatar_url ? "transparent" : u.avatar_color
           )}">${renderAvatarInner(u)}</div>
           <div class="min-w-0">
-            <div class="text-xs font-semibold text-[#f7f5f3] flex items-center gap-1.5 truncate">
+            <div class="text-xs font-semibold text-stone-900 dark:text-[#f7f5f3] flex items-center gap-1.5 truncate">
               <span>${escapeHtml(u.full_name)}</span>
               <span class="text-[10px] px-2 py-0.2 rounded-full ${
                 u.is_admin
-                  ? "bg-[#d9e38c]/20 text-[#d9e38c] font-bold"
-                  : "bg-white/10 text-[#a69f9a]"
+                  ? "bg-amber-500/20 dark:bg-[#d9e38c]/20 text-amber-800 dark:text-[#d9e38c] font-bold"
+                  : "bg-stone-200 dark:bg-white/10 text-stone-600 dark:text-[#a69f9a]"
               }">${u.is_admin ? "Admin" : "User"}</span>
             </div>
-            <div class="text-[11px] font-mono text-[#9c9590] truncate">${escapeHtml(u.internal_email)} &middot; ${escapeHtml(
-          u.role
-        )}</div>
+            <div class="text-[11px] text-stone-500 dark:text-[#9c9590] truncate">${escapeHtml(u.role)}</div>
           </div>
         </div>
         ${
@@ -1804,8 +2084,8 @@
                   data-next-admin="${!u.is_admin}"
                   class="px-3 py-1.5 rounded-full text-[11px] font-semibold border transition-colors ${
                     u.is_admin
-                      ? "border-amber-500/30 text-amber-300 hover:bg-amber-500/10"
-                      : "border-white/15 text-[#d9e38c] hover:bg-white/10"
+                      ? "border-amber-500/30 text-amber-600 dark:text-amber-300 hover:bg-amber-500/10"
+                      : "border-stone-300 dark:border-white/15 text-stone-800 dark:text-[#d9e38c] hover:bg-stone-200/60 dark:hover:bg-white/10"
                   }"
                 >
                   ${u.is_admin ? "Make User" : "Make Admin"}
@@ -1814,7 +2094,7 @@
                   type="button"
                   data-remove-user="${u.id}"
                   data-user-name="${escapeHtml(u.full_name)}"
-                  class="px-3 py-1.5 rounded-full text-[11px] font-semibold border border-rose-500/35 text-rose-400 hover:bg-rose-500/15 transition-colors"
+                  class="px-3 py-1.5 rounded-full text-[11px] font-semibold border border-rose-500/35 text-rose-500 hover:bg-rose-500/15 transition-colors"
                 >
                   Remove
                 </button>
@@ -1867,7 +2147,7 @@
     });
   }
 
-  // ==================== PROFILE IMAGE RESIZER ====================
+  // ==================== HELPERS: IMAGE & FILE UPLOAD ====================
   function resizeImageFileToDataUrl(file, maxSize = 180) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -1892,6 +2172,33 @@
     });
   }
 
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function updateThemeChoiceUI() {
+    const activeTheme = window.TobeTheme?.get() || "dark";
+    document.querySelectorAll(".theme-choice-btn").forEach((btn) => {
+      const active = btn.dataset.themeChoice === activeTheme;
+      btn.classList.toggle("bg-stone-900", active);
+      btn.classList.toggle("dark:bg-white", active);
+      btn.classList.toggle("text-white", active);
+      btn.classList.toggle("dark:text-[#121214]", active);
+      btn.classList.toggle("border-transparent", active);
+      btn.classList.toggle("bg-stone-100", !active);
+      btn.classList.toggle("dark:bg-white/[0.04]", !active);
+      btn.classList.toggle("text-stone-700", !active);
+      btn.classList.toggle("dark:text-[#d6d1cd]", !active);
+      btn.classList.toggle("border-stone-300", !active);
+      btn.classList.toggle("dark:border-white/10", !active);
+    });
+  }
+
   // ==================== EVENT BINDINGS ====================
   function bindEvents() {
     const sidebar = document.getElementById("sidebar");
@@ -1903,6 +2210,12 @@
     document.getElementById("mobile-menu-btn")?.addEventListener("click", () => setMobileSidebar(true));
     document.getElementById("mobile-sidebar-close")?.addEventListener("click", () => setMobileSidebar(false));
     backdrop?.addEventListener("click", () => setMobileSidebar(false));
+
+    document.getElementById("btn-sidebar-collapse")?.addEventListener("click", () => {
+      state.sidebarCollapsed = !state.sidebarCollapsed;
+      localStorage.setItem("2bconnect_sidebar_collapsed", String(state.sidebarCollapsed));
+      applySidebarCollapsedUI();
+    });
 
     document.getElementById("mobile-back-btn")?.addEventListener("click", () => {
       document.getElementById("reading-pane").classList.add("hidden");
@@ -1916,7 +2229,13 @@
       document.getElementById("chat-list-pane").classList.remove("hidden");
     });
 
-    // Chat nav button
+    // Reload button beside notification bell
+    document.getElementById("btn-reload-list").addEventListener("click", async () => {
+      await syncStateViaHttp();
+      showToast("Messages & chats refreshed", "success");
+    });
+
+    // Chat nav button -> always open Chat with right screen empty until user picks a conversation
     document.getElementById("nav-chat-btn").addEventListener("click", () => {
       setMode("chat");
       setMobileSidebar(false);
@@ -1936,7 +2255,7 @@
       }
     });
 
-    // Mail folder clicks -> switch to Mail mode & load folder
+    // Mail folder clicks -> close chat & switch to Mail mode
     document.querySelectorAll(".folder-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.folder = btn.dataset.folder;
@@ -1975,6 +2294,44 @@
       loadEmails(true);
     });
 
+    // Reading text size controls
+    document.getElementById("read-size-dec").addEventListener("click", () => {
+      if (state.readSizeIdx > 0) {
+        state.readSizeIdx -= 1;
+        applyReadingBodySize();
+      }
+    });
+    document.getElementById("read-size-inc").addEventListener("click", () => {
+      if (state.readSizeIdx < READ_SIZE_CLASSES.length - 1) {
+        state.readSizeIdx += 1;
+        applyReadingBodySize();
+      }
+    });
+
+    // Calendar Modal
+    const calModal = document.getElementById("calendar-modal");
+    document.getElementById("btn-calendar-modal").addEventListener("click", () => {
+      state.calendarDate = new Date();
+      renderCalendar();
+      calModal.classList.remove("hidden");
+    });
+    document.getElementById("calendar-modal-close").addEventListener("click", () => calModal.classList.add("hidden"));
+    calModal.addEventListener("click", (e) => {
+      if (e.target === calModal) calModal.classList.add("hidden");
+    });
+    document.getElementById("cal-prev-btn").addEventListener("click", () => {
+      state.calendarDate = new Date(state.calendarDate.getFullYear(), state.calendarDate.getMonth() - 1, 1);
+      renderCalendar();
+    });
+    document.getElementById("cal-next-btn").addEventListener("click", () => {
+      state.calendarDate = new Date(state.calendarDate.getFullYear(), state.calendarDate.getMonth() + 1, 1);
+      renderCalendar();
+    });
+    document.getElementById("cal-today-btn").addEventListener("click", () => {
+      state.calendarDate = new Date();
+      renderCalendar();
+    });
+
     // Chat filters & search
     document.querySelectorAll(".chat-filter-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
@@ -1992,6 +2349,86 @@
       const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
       if (room) renderChatHeader(room);
       renderChatMessages();
+    });
+
+    // Clear Chat (preserves starred/saved messages)
+    document.getElementById("btn-clear-chat").addEventListener("click", async () => {
+      if (!state.chat.selectedRoomId) return;
+      const btn = document.getElementById("btn-clear-chat");
+      if (btn.dataset.confirming !== "true") {
+        btn.dataset.confirming = "true";
+        showToast("Click Clear Chat again to remove all non-starred messages", "info");
+        setTimeout(() => {
+          btn.dataset.confirming = "false";
+        }, 3500);
+        return;
+      }
+      btn.dataset.confirming = "false";
+      const res = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/clear`, { method: "POST" });
+      state.chat.messages = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/messages`);
+      renderChatMessages();
+      loadChatRooms();
+      showToast(`Chat cleared (${res.kept_starred_count} starred kept)`, "success");
+    });
+
+    // Emoji Picker Popover
+    const emojiPopover = document.getElementById("emoji-popover");
+    const emojiGrid = document.getElementById("emoji-grid");
+    emojiGrid.innerHTML = EMOJIS.map(
+      (em) => `<button type="button" data-emoji="${em}" class="h-8 w-8 rounded-lg hover:bg-stone-200/70 dark:hover:bg-white/10 text-base flex items-center justify-center transition-colors">${em}</button>`
+    ).join("");
+
+    emojiGrid.querySelectorAll("[data-emoji]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = document.getElementById("chat-message-input");
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? input.value.length;
+        const em = btn.dataset.emoji;
+        input.value = input.value.slice(0, start) + em + input.value.slice(end);
+        input.focus();
+        input.setSelectionRange(start + em.length, start + em.length);
+        emojiPopover.classList.add("hidden");
+      });
+    });
+
+    document.getElementById("btn-chat-emoji").addEventListener("click", (e) => {
+      e.stopPropagation();
+      emojiPopover.classList.toggle("hidden");
+    });
+    document.getElementById("emoji-popover-close").addEventListener("click", () => emojiPopover.classList.add("hidden"));
+    document.addEventListener("click", (e) => {
+      if (!emojiPopover.classList.contains("hidden") && !e.target.closest("#emoji-popover") && !e.target.closest("#btn-chat-emoji")) {
+        emojiPopover.classList.add("hidden");
+      }
+    });
+
+    // Chat Document / Image Upload
+    document.getElementById("chat-file-input").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        showToast("File must be 5 MB or smaller.", "error");
+        e.target.value = "";
+        return;
+      }
+      try {
+        const data = await readFileAsDataUrl(file);
+        state.chat.pendingAttachment = {
+          name: file.name,
+          mime: file.type || "application/octet-stream",
+          data,
+        };
+        document.getElementById("chat-attachment-name").textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
+        document.getElementById("chat-attachment-preview").classList.remove("hidden");
+        refreshIcons();
+      } catch {
+        showToast("Failed to load file.", "error");
+      }
+    });
+    document.getElementById("chat-attachment-clear").addEventListener("click", () => {
+      state.chat.pendingAttachment = null;
+      document.getElementById("chat-file-input").value = "";
+      document.getElementById("chat-attachment-preview").classList.add("hidden");
     });
 
     // Chat composer
@@ -2021,12 +2458,25 @@
       sendChatMessage();
     });
 
-    // Group creation & members
+    // Group creation + icon upload
     document.getElementById("btn-new-group").addEventListener("click", openCreateGroupModal);
     document.getElementById("chat-new-group-mini").addEventListener("click", openCreateGroupModal);
     document.getElementById("group-modal-close").addEventListener("click", () => {
       document.getElementById("group-modal").classList.add("hidden");
     });
+    document.getElementById("group-create-icon-file").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const dataUrl = await resizeImageFileToDataUrl(file, 160);
+      state.groupCreateIcon = dataUrl;
+      document.getElementById("group-create-icon-preview").innerHTML = `<img src="${escapeHtml(dataUrl)}" class="w-full h-full object-cover" />`;
+    });
+    document.getElementById("group-create-icon-clear").addEventListener("click", () => {
+      state.groupCreateIcon = null;
+      document.getElementById("group-create-icon-file").value = "";
+      document.getElementById("group-create-icon-preview").textContent = "#";
+    });
+
     document.getElementById("group-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errEl = document.getElementById("group-error");
@@ -2038,7 +2488,12 @@
       try {
         const room = await api("/api/chat/groups", {
           method: "POST",
-          body: JSON.stringify({ name, description, member_ids }),
+          body: JSON.stringify({
+            name,
+            description,
+            avatar_url: state.groupCreateIcon,
+            member_ids,
+          }),
         });
         document.getElementById("group-modal").classList.add("hidden");
         setMode("chat");
@@ -2051,20 +2506,71 @@
       }
     });
 
+    // Group Settings (Rename + Icon upload — Owner only)
+    document.getElementById("btn-group-settings").addEventListener("click", openGroupSettingsModal);
+    document.getElementById("group-settings-close").addEventListener("click", () => {
+      document.getElementById("group-settings-modal").classList.add("hidden");
+    });
+    document.getElementById("group-edit-icon-file").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const dataUrl = await resizeImageFileToDataUrl(file, 160);
+      state.groupEditIcon = dataUrl;
+      document.getElementById("group-edit-icon-preview").innerHTML = `<img src="${escapeHtml(dataUrl)}" class="w-full h-full object-cover" />`;
+    });
+    document.getElementById("group-edit-icon-remove").addEventListener("click", () => {
+      state.groupEditIcon = null;
+      document.getElementById("group-edit-icon-file").value = "";
+      document.getElementById("group-edit-icon-preview").textContent = "#";
+    });
+    document.getElementById("group-settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!state.chat.selectedRoomId) return;
+      const errEl = document.getElementById("group-settings-error");
+      errEl.classList.add("hidden");
+      try {
+        await api(`/api/chat/groups/${state.chat.selectedRoomId}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: document.getElementById("group-edit-name").value.trim(),
+            description: document.getElementById("group-edit-desc").value.trim(),
+            avatar_url: state.groupEditIcon,
+          }),
+        });
+        document.getElementById("group-settings-modal").classList.add("hidden");
+        await loadChatRooms();
+        showToast("Group updated!", "success");
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove("hidden");
+      }
+    });
+
+    // Members Modal & Confirm Leave Modal
     document.getElementById("btn-group-members").addEventListener("click", openGroupMembersModal);
     document.getElementById("members-modal-close").addEventListener("click", () => {
       document.getElementById("members-modal").classList.add("hidden");
     });
-    document.getElementById("btn-leave-group").addEventListener("click", async () => {
+
+    const leaveModal = document.getElementById("leave-confirm-modal");
+    document.getElementById("btn-leave-group").addEventListener("click", () => {
+      const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
+      if (!room) return;
+      document.getElementById("leave-confirm-text").textContent =
+        `Are you sure you want to leave "${room.name}"? You will only see this group again if the group admin adds you back.`;
+      leaveModal.classList.remove("hidden");
+      refreshIcons();
+    });
+    document.getElementById("leave-cancel-btn").addEventListener("click", () => leaveModal.classList.add("hidden"));
+    document.getElementById("leave-confirm-btn").addEventListener("click", async () => {
       if (!state.chat.selectedRoomId) return;
       await api(`/api/chat/groups/${state.chat.selectedRoomId}/members/${currentUser.id}`, {
         method: "DELETE",
       });
-      state.chat.selectedRoomId = null;
-      document.getElementById("chat-empty").classList.remove("hidden");
-      document.getElementById("chat-active").classList.add("hidden");
+      leaveModal.classList.add("hidden");
+      closeActiveChatScreen();
       await loadChatRooms();
-      showToast("Left group");
+      showToast("You left the group");
     });
 
     // Admin Modal
@@ -2104,14 +2610,12 @@
       }
     });
 
-    // Compose triggers
+    // Compose triggers & 3 Template Buttons
     document.getElementById("btn-compose").addEventListener("click", () => openCompose());
     document.getElementById("mobile-compose-btn").addEventListener("click", () => openCompose());
-    document.getElementById("quick-morning-btn").addEventListener("click", () => openCompose({ template: "morning" }));
-    document.getElementById("quick-eod-btn").addEventListener("click", () => openCompose({ template: "eod" }));
-
     document.getElementById("tpl-morning-btn").addEventListener("click", applyMorningTemplate);
     document.getElementById("tpl-eod-btn").addEventListener("click", applyEodTemplate);
+    document.getElementById("tpl-general-btn").addEventListener("click", applyGeneralTemplate);
     document.getElementById("compose-close").addEventListener("click", closeCompose);
     document.getElementById("compose-discard").addEventListener("click", closeCompose);
     document.getElementById("compose-send").addEventListener("click", sendComposeEmail);
@@ -2168,11 +2672,19 @@
       showToast("Message permanently deleted");
     });
 
-    // Settings Modal (Retention + Password + Logout)
+    // Settings Modal (Dark/Light Theme + Retention + Password + Logout)
     const settingsModal = document.getElementById("settings-modal");
     const cpAlert = document.getElementById("cp-alert");
     const cpForm = document.getElementById("change-password-form");
     const retAlert = document.getElementById("retention-alert");
+
+    document.querySelectorAll(".theme-choice-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        window.TobeTheme.set(btn.dataset.themeChoice);
+        updateThemeChoiceUI();
+        refreshIcons();
+      });
+    });
 
     document.getElementById("btn-settings-modal").addEventListener("click", () => {
       cpAlert.classList.add("hidden");
@@ -2180,6 +2692,7 @@
       cpForm.reset();
       document.getElementById("ret-mail").value = currentUser.mail_retention_days ? String(currentUser.mail_retention_days) : "never";
       document.getElementById("ret-chat").value = currentUser.chat_retention_days ? String(currentUser.chat_retention_days) : "never";
+      updateThemeChoiceUI();
       settingsModal.classList.remove("hidden");
       refreshIcons();
     });
@@ -2205,7 +2718,7 @@
           body: JSON.stringify({ mail_retention_days, chat_retention_days }),
         });
         currentUser = res.user;
-        retAlert.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-emerald-500/10 text-emerald-400 border-emerald-500/30";
+        retAlert.className = "px-3 py-2 rounded-xl text-xs font-medium border bg-emerald-500/10 text-emerald-500 border-emerald-500/30";
         retAlert.textContent = "Retention policy saved & applied.";
         await Promise.all([loadStats(), loadEmails(true), loadChatRooms()]);
         if (state.chat.selectedRoomId) {
@@ -2226,11 +2739,11 @@
         "text-rose-400",
         "border-rose-500/30",
         "bg-emerald-500/10",
-        "text-emerald-400",
+        "text-emerald-500",
         "border-emerald-500/30"
       );
       if (type === "success") {
-        cpAlert.classList.add("bg-emerald-500/10", "text-emerald-400", "border-emerald-500/30");
+        cpAlert.classList.add("bg-emerald-500/10", "text-emerald-500", "border-emerald-500/30");
       } else {
         cpAlert.classList.add("bg-rose-500/10", "text-rose-400", "border-rose-500/30");
       }
@@ -2271,7 +2784,7 @@
       window.location.href = "/login";
     });
 
-    // Profile Modal (Avatar Upload, Name, Role)
+    // Profile Modal
     const profileModal = document.getElementById("profile-modal");
     const profileAlert = document.getElementById("profile-alert");
 
@@ -2354,10 +2867,14 @@
 
       if (e.key === "Escape") {
         if (!document.getElementById("compose-modal").classList.contains("hidden")) closeCompose();
+        else if (!calModal.classList.contains("hidden")) calModal.classList.add("hidden");
         else if (!document.getElementById("group-modal").classList.contains("hidden"))
           document.getElementById("group-modal").classList.add("hidden");
+        else if (!document.getElementById("group-settings-modal").classList.contains("hidden"))
+          document.getElementById("group-settings-modal").classList.add("hidden");
         else if (!document.getElementById("members-modal").classList.contains("hidden"))
           document.getElementById("members-modal").classList.add("hidden");
+        else if (!leaveModal.classList.contains("hidden")) leaveModal.classList.add("hidden");
         else if (!adminModal.classList.contains("hidden")) adminModal.classList.add("hidden");
         else if (!settingsModal.classList.contains("hidden")) settingsModal.classList.add("hidden");
         else if (!profileModal.classList.contains("hidden")) profileModal.classList.add("hidden");
@@ -2394,8 +2911,10 @@
     });
   }
 
-  // Boot
+  // Boot — Start in Chat mode with empty right pane until user clicks a colleague or group
+  applySidebarCollapsedUI();
   renderUserProfile();
+  updateOnlineCounterUI();
   setMode("chat");
   setupAutocomplete("to");
   setupAutocomplete("cc");
@@ -2404,9 +2923,5 @@
   refreshIcons();
   connectWebSocket();
 
-  Promise.all([loadStats(), loadEmails(false), loadChatRooms(), loadColleagues()]).then(() => {
-    if (state.chat.rooms.length > 0 && window.innerWidth >= 1024) {
-      selectChatRoom(state.chat.rooms[0].id);
-    }
-  });
+  Promise.all([loadStats(), loadChatRooms(), loadColleagues()]);
 })();

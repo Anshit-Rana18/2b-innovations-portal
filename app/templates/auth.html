@@ -9,26 +9,35 @@
   <!-- Top Header -->
   <header class="max-w-6xl w-full mx-auto flex items-center justify-between">
     <a href="/" class="flex items-center gap-3 group">
-      <div class="w-10 h-10 rounded-2xl bg-white text-[#121214] flex items-center justify-center shadow-lg">
-        <span class="font-display font-extrabold text-sm tracking-tight">2B</span>
+      <div class="w-11 h-11 rounded-2xl bg-white p-1 flex items-center justify-center shadow-lg border border-stone-200/80 dark:border-white/15 overflow-hidden">
+        <img src="/static/img/2bconnect-logo.jpg?v={{ asset_version | default('1') }}" alt="2bCONNECT" class="w-full h-full object-contain rounded-xl" />
       </div>
       <div>
-        <div class="font-display font-bold text-base tracking-tight text-[#f7f5f3] flex items-center gap-2">
-          {{ app_name }}
-          <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-white/10 text-[#d9e38c] border border-white/10">
-            {{ workspace_brand }}
-          </span>
+        <div class="font-display font-extrabold text-lg tracking-tight text-stone-900 dark:text-[#f7f5f3] flex items-center gap-2">
+          <span>2b<span class="text-orange-500">CONNECT</span></span>
         </div>
-        <p class="text-xs text-[#a69f9a]">Internal Chat, Webmail &amp; Daily Reporting</p>
+        <p class="text-xs text-stone-500 dark:text-[#a69f9a]">Internal Chat, Webmail &amp; Daily Reporting</p>
       </div>
     </a>
+
+    <button
+      id="auth-theme-toggle"
+      type="button"
+      class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-stone-300/70 dark:border-white/10 bg-white/75 dark:bg-white/[0.06] hover:bg-white dark:hover:bg-white/10 text-xs font-medium text-stone-700 dark:text-[#f7f5f3] transition-all backdrop-blur-md"
+      title="Toggle Dark / Light Mode"
+    >
+      <i data-lucide="sun" class="w-4 h-4 hidden dark:inline-block text-[#d9e38c]"></i>
+      <i data-lucide="moon" class="w-4 h-4 inline-block dark:hidden text-stone-700"></i>
+      <span class="hidden sm:inline dark:hidden">Dark Mode</span>
+      <span class="hidden dark:sm:inline">Light Mode</span>
+    </button>
   </header>
 
   <!-- Main Auth Card -->
   <main class="w-full max-w-md mx-auto my-8 animate-fade-slide">
-    <div class="elevated-card rounded-[26px] p-6 sm:p-8 backdrop-blur-2xl bg-[#19181a]/92 border border-white/10">
+    <div class="elevated-card rounded-[26px] p-6 sm:p-8 backdrop-blur-2xl bg-white/90 dark:bg-[#19181a]/92 border border-stone-200/80 dark:border-white/10">
       <!-- Mode Tabs -->
-      <div class="grid grid-cols-2 p-1 rounded-2xl bg-[#101012] border border-white/[0.07] mb-6">
+      <div class="grid grid-cols-2 p-1 rounded-2xl bg-stone-100 dark:bg-[#101012] border border-stone-200/80 dark:border-white/[0.07] mb-6">
         <button
           type="button"
           data-auth-tab="login"
@@ -57,16 +66,16 @@
       <!-- LOGIN FORM -->
       <form id="login-form" class="space-y-4 {% if mode == 'register' %}hidden{% endif %}" novalidate>
         <div>
-          <h1 class="font-display text-xl font-bold tracking-tight text-[#f7f5f3]">
-            Welcome back
+          <h1 class="font-display text-xl font-bold tracking-tight text-stone-900 dark:text-[#f7f5f3]">
+            Welcome back to 2bCONNECT
           </h1>
-          <p class="text-xs text-[#a69f9a] mt-1">
-            Sign in with your <span class="font-mono text-[#d9e38c]">@gmail.com</span> account.
+          <p class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1">
+            Sign in with your <span class="font-mono text-orange-600 dark:text-[#d9e38c]">@gmail.com</span> account.
           </p>
         </div>
 
         <div class="space-y-1.5">
-          <label for="login-email" class="block text-xs font-medium text-[#d6d1cd]">
+          <label for="login-email" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
             Gmail Address
           </label>
           <div class="relative">
@@ -78,13 +87,13 @@
               autocomplete="username"
               required
               placeholder="yourname@gmail.com"
-              class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-white/[0.05] border border-white/10 text-white placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+              class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
             />
           </div>
         </div>
 
         <div class="space-y-1.5">
-          <label for="login-password" class="block text-xs font-medium text-[#d6d1cd]">
+          <label for="login-password" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
             Password
           </label>
           <div class="relative">
@@ -96,12 +105,12 @@
               autocomplete="current-password"
               required
               placeholder="Enter your password"
-              class="w-full pl-10 pr-10 py-2.5 rounded-2xl text-sm bg-white/[0.05] border border-white/10 text-white placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+              class="w-full pl-10 pr-10 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
             />
             <button
               type="button"
               data-toggle-password="login-password"
-              class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-200"
+              class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
               aria-label="Show or hide password"
             >
               <i data-lucide="eye" class="w-4 h-4"></i>
@@ -115,11 +124,11 @@
               id="login-remember"
               type="checkbox"
               checked
-              class="w-4 h-4 rounded border-white/20 bg-transparent"
+              class="w-4 h-4 rounded border-stone-300 dark:border-white/20 bg-transparent"
             />
-            <span class="text-xs text-[#b6b0ab]">Remember me (30 days)</span>
+            <span class="text-xs text-stone-600 dark:text-[#b6b0ab]">Remember me (30 days)</span>
           </label>
-          <span class="text-[11px] text-stone-500">Encrypted JWT session</span>
+          <span class="text-[11px] text-stone-400 dark:text-stone-500">Encrypted JWT session</span>
         </div>
 
         <button
@@ -127,7 +136,7 @@
           id="login-submit"
           class="cta-pill w-full py-2.5 px-5 rounded-full text-sm font-semibold shadow-lg transition-all flex items-center justify-center gap-2 disabled:opacity-60"
         >
-          <span>Sign In to Workspace</span>
+          <span>Sign In to 2bCONNECT</span>
           <i data-lucide="arrow-right" class="w-4 h-4"></i>
         </button>
       </form>
@@ -135,16 +144,16 @@
       <!-- REGISTER FORM -->
       <form id="register-form" class="space-y-4 {% if mode != 'register' %}hidden{% endif %}" novalidate>
         <div>
-          <h1 class="font-display text-xl font-bold tracking-tight text-[#f7f5f3]">
-            Join 2B Innovations
+          <h1 class="font-display text-xl font-bold tracking-tight text-stone-900 dark:text-[#f7f5f3]">
+            Join 2bCONNECT
           </h1>
-          <p class="text-xs text-[#a69f9a] mt-1">
-            Create your workspace account using your <span class="font-mono text-[#d9e38c]">@gmail.com</span> address.
+          <p class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1">
+            Create your workspace account using your <span class="font-mono text-orange-600 dark:text-[#d9e38c]">@gmail.com</span> address.
           </p>
         </div>
 
         <div class="space-y-1.5">
-          <label for="reg-fullname" class="block text-xs font-medium text-[#d6d1cd]">
+          <label for="reg-fullname" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
             Full Name
           </label>
           <input
@@ -153,12 +162,12 @@
             type="text"
             required
             placeholder="e.g., Sameer Verma"
-            class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-white/[0.05] border border-white/10 text-white placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+            class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
           />
         </div>
 
         <div class="space-y-1.5">
-          <label for="reg-role" class="block text-xs font-medium text-[#d6d1cd]">
+          <label for="reg-role" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
             Department / Role
           </label>
           <input
@@ -167,14 +176,14 @@
             type="text"
             required
             placeholder="e.g., Software Engineer"
-            class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-white/[0.05] border border-white/10 text-white placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+            class="w-full px-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
           />
           <div class="flex flex-wrap gap-1.5 pt-1">
             {% for preset in ["Engineering", "Product", "Design", "Operations", "Growth"] %}
             <button
               type="button"
               data-role-chip="{{ preset }}"
-              class="text-[11px] px-2.5 py-1 rounded-full border border-white/10 text-[#b6b0ab] hover:border-[#d9e38c]/50 hover:text-[#d9e38c] transition-colors"
+              class="text-[11px] px-2.5 py-1 rounded-full border border-stone-200 dark:border-white/10 text-stone-600 dark:text-[#b6b0ab] hover:border-[#d9e38c]/50 hover:text-stone-900 dark:hover:text-[#d9e38c] transition-colors"
             >
               {{ preset }}
             </button>
@@ -183,7 +192,7 @@
         </div>
 
         <div class="space-y-1.5">
-          <label for="reg-email" class="block text-xs font-medium text-[#d6d1cd]">
+          <label for="reg-email" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
             Gmail Address
           </label>
           <div class="relative">
@@ -194,13 +203,13 @@
               type="email"
               required
               placeholder="yourname@gmail.com"
-              class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-white/[0.05] border border-white/10 text-white placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+              class="w-full pl-10 pr-3.5 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
             />
           </div>
         </div>
 
         <div class="space-y-1.5">
-          <label for="reg-password" class="block text-xs font-medium text-[#d6d1cd]">
+          <label for="reg-password" class="block text-xs font-medium text-stone-700 dark:text-[#d6d1cd]">
             Password <span class="text-stone-400 font-normal">(min 6 chars)</span>
           </label>
           <div class="relative">
@@ -211,18 +220,18 @@
               required
               minlength="6"
               placeholder="Create a strong password"
-              class="w-full pl-3.5 pr-10 py-2.5 rounded-2xl text-sm bg-white/[0.05] border border-white/10 text-white placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
+              class="w-full pl-3.5 pr-10 py-2.5 rounded-2xl text-sm bg-stone-50 dark:bg-white/[0.05] border border-stone-200 dark:border-white/10 text-stone-900 dark:text-white placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[#d9e38c]/40 focus:border-[#d9e38c]/60 transition-all"
             />
             <button
               type="button"
               data-toggle-password="reg-password"
-              class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-200"
+              class="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
               aria-label="Show or hide password"
             >
               <i data-lucide="eye" class="w-4 h-4"></i>
             </button>
           </div>
-          <div class="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+          <div class="h-1 w-full rounded-full bg-stone-200 dark:bg-white/10 overflow-hidden">
             <div id="reg-strength-bar" class="h-full w-0 transition-all duration-300 rounded-full bg-rose-500"></div>
           </div>
         </div>
@@ -232,9 +241,9 @@
             id="reg-remember"
             type="checkbox"
             checked
-            class="w-4 h-4 rounded border-white/20 bg-transparent"
+            class="w-4 h-4 rounded border-stone-300 dark:border-white/20 bg-transparent"
           />
-          <span class="text-xs text-[#b6b0ab]">Keep me signed in on this device</span>
+          <span class="text-xs text-stone-600 dark:text-[#b6b0ab]">Keep me signed in on this device</span>
         </label>
 
         <button
@@ -249,8 +258,9 @@
     </div>
   </main>
 
-  <footer class="max-w-6xl w-full mx-auto text-center text-xs text-[#7e7874]">
-    {{ app_name }} &middot; Closed-Loop Internal Chat &amp; Mail Workspace
+  <footer class="max-w-6xl w-full mx-auto flex items-center justify-center gap-2.5 text-xs text-stone-500 dark:text-[#7e7874]">
+    <img src="/static/img/2b-innovations-logo.jpg?v={{ asset_version | default('1') }}" alt="2b INNOVATIONS" class="w-6 h-6 rounded-md object-contain bg-white p-0.5 border border-stone-200 dark:border-white/10" />
+    <span class="font-display font-semibold tracking-wide text-stone-700 dark:text-[#b6b0ab]">2b INNOVATIONS</span>
   </footer>
 </div>
 {% endblock %}

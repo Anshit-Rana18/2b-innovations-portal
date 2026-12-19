@@ -109,6 +109,7 @@ class ChatRoom(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     description: Mapped[str | None] = mapped_column(String(255), nullable=True, default="")
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     room_type: Mapped[str] = mapped_column(String(16), nullable=False, default="group", index=True)  # direct | group
     direct_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     created_by: Mapped[int | None] = mapped_column(
@@ -144,6 +145,7 @@ class ChatMember(Base):
     )
     member_role: Mapped[str] = mapped_column(String(16), nullable=False, default="member")  # owner | member
     last_read_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    visible_from_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     room: Mapped["ChatRoom"] = relationship("ChatRoom", back_populates="members")
@@ -160,7 +162,10 @@ class ChatMessage(Base):
     sender_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    attachment_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    attachment_mime: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    attachment_data: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
 
     room: Mapped["ChatRoom"] = relationship("ChatRoom", back_populates="messages")
@@ -168,7 +173,7 @@ class ChatMessage(Base):
 
 
 class ChatSavedMessage(Base):
-    """Per-user starred/saved chat messages that are protected from auto-retention deletion."""
+    """Per-user starred/saved chat messages that are protected from auto-retention deletion and Clear Chat."""
 
     __tablename__ = "chat_saved_messages"
     __table_args__ = (
@@ -186,7 +191,7 @@ class ChatSavedMessage(Base):
 
 
 class ChatHiddenMessage(Base):
-    """Per-user deleted/expired chat messages (auto-retention or manual deletion)."""
+    """Per-user deleted/expired chat messages (auto-retention, clear chat, or manual deletion)."""
 
     __tablename__ = "chat_hidden_messages"
     __table_args__ = (

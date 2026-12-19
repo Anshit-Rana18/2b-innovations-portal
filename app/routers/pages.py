@@ -29,6 +29,7 @@ def workspace_page(
         context={
             "app_name": settings.APP_NAME,
             "workspace_brand": settings.WORKSPACE_BRAND,
+            "company_footer_name": settings.COMPANY_FOOTER_NAME,
             "email_domain": settings.EMAIL_DOMAIN,
             "admin_email": settings.ADMIN_EMAIL,
             "asset_version": ASSET_VERSION,
@@ -53,6 +54,7 @@ def login_page(
             "mode": "login",
             "app_name": settings.APP_NAME,
             "workspace_brand": settings.WORKSPACE_BRAND,
+            "company_footer_name": settings.COMPANY_FOOTER_NAME,
             "email_domain": settings.EMAIL_DOMAIN,
             "admin_email": settings.ADMIN_EMAIL,
             "asset_version": ASSET_VERSION,
@@ -76,6 +78,7 @@ def register_page(
             "mode": "register",
             "app_name": settings.APP_NAME,
             "workspace_brand": settings.WORKSPACE_BRAND,
+            "company_footer_name": settings.COMPANY_FOOTER_NAME,
             "email_domain": settings.EMAIL_DOMAIN,
             "admin_email": settings.ADMIN_EMAIL,
             "asset_version": ASSET_VERSION,

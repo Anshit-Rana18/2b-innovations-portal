@@ -25,12 +25,17 @@ ALLOWED_TAGS = [
     "hr",
     "div",
     "span",
+    "font",
 ]
 
 ALLOWED_ATTRIBUTES = {
     "a": ["href", "title", "target", "rel"],
     "code": ["class"],
     "pre": ["class"],
+    "span": ["class"],
+    "div": ["class"],
+    "p": ["class"],
+    "font": ["size", "face"],
 }
 
 ALLOWED_PROTOCOLS = ["http", "https", "mailto"]
@@ -48,7 +53,6 @@ def sanitize_email_html(raw_html: str) -> str:
 
 
 def html_to_plain_text(clean_html: str) -> str:
-    # Add space/newline around block boundaries so snippets read cleanly
     text = re.sub(r"</(p|div|li|h[1-6]|br|tr|blockquote|pre)>", " ", clean_html, flags=re.IGNORECASE)
     text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)

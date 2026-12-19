@@ -44,21 +44,49 @@ class Base(DeclarativeBase):
 def ensure_schema_updates() -> None:
     """Safely add new columns to pre-existing tables without dropping production data."""
     inspector = inspect(engine)
-    if inspector.has_table("users"):
-        col_names = {col["name"] for col in inspector.get_columns("users")}
-        migrations = []
-        if "is_admin" not in col_names:
-            migrations.append("ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE")
-        if "avatar_url" not in col_names:
-            migrations.append("ALTER TABLE users ADD COLUMN avatar_url TEXT")
-        if "mail_retention_days" not in col_names:
-            migrations.append("ALTER TABLE users ADD COLUMN mail_retention_days INTEGER")
-        if "chat_retention_days" not in col_names:
-            migrations.append("ALTER TABLE users ADD COLUMN chat_retention_days INTEGER")
 
-        if migrations:
+    if inspector.has_table("users"):
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        stmts = []
+        if "is_admin" not in user_cols:
+            stmts.append("ALTER TABLE users ADD COLUMN is_admin BOOLEAN NOT NULL DEFAULT FALSE")
+        if "avatar_url" not in user_cols:
+            stmts.append("ALTER TABLE users ADD COLUMN avatar_url TEXT")
+        if "mail_retention_days" not in user_cols:
+            stmts.append("ALTER TABLE users ADD COLUMN mail_retention_days INTEGER")
+        if "chat_retention_days" not in user_cols:
+            stmts.append("ALTER TABLE users ADD COLUMN chat_retention_days INTEGER")
+        if stmts:
             with engine.begin() as conn:
-                for stmt in migrations:
+                for stmt in stmts:
+                    conn.execute(text(stmt))
+
+    if inspector.has_table("chat_rooms"):
+        room_cols = {col["name"] for col in inspector.get_columns("chat_rooms")}
+        if "avatar_url" not in room_cols:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE chat_rooms ADD COLUMN avatar_url TEXT"))
+
+    if inspector.has_table("chat_members"):
+        mem_cols = {col["name"] for col in inspector.get_columns("chat_members")}
+        if "visible_from_message_id" not in mem_cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE chat_members ADD COLUMN visible_from_message_id INTEGER NOT NULL DEFAULT 0")
+                )
+
+    if inspector.has_table("chat_messages"):
+        msg_cols = {col["name"] for col in inspector.get_columns("chat_messages")}
+        stmts = []
+        if "attachment_name" not in msg_cols:
+            stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_name VARCHAR(255)")
+        if "attachment_mime" not in msg_cols:
+            stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_mime VARCHAR(120)")
+        if "attachment_data" not in msg_cols:
+            stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_data TEXT")
+        if stmts:
+            with engine.begin() as conn:
+                for stmt in stmts:
                     conn.execute(text(stmt))
 
 

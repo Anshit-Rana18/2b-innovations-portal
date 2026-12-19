@@ -209,6 +209,7 @@ class DirectChatRequest(BaseModel):
 class CreateGroupRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     description: str = Field(default="", max_length=255)
+    avatar_url: str | None = Field(default=None, max_length=700000)
     member_ids: list[int] = Field(default_factory=list)
 
     @field_validator("name", "description")
@@ -216,21 +217,60 @@ class CreateGroupRequest(BaseModel):
     def clean_strings(cls, v: str) -> str:
         return " ".join(v.strip().split())
 
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not v.startswith("data:image/"):
+            raise ValueError("Group icon must be a valid image.")
+        return v
+
+
+class UpdateGroupRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    description: str = Field(default="", max_length=255)
+    avatar_url: str | None = Field(default=None, max_length=700000)
+
+    @field_validator("name", "description")
+    @classmethod
+    def clean_strings(cls, v: str) -> str:
+        return " ".join(v.strip().split())
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not v.startswith("data:image/"):
+            raise ValueError("Group icon must be a valid image.")
+        return v
+
 
 class GroupMembersRequest(BaseModel):
     user_ids: list[int] = Field(..., min_length=1)
+    include_history: bool = False
 
 
 class SendChatMessageRequest(BaseModel):
-    content: str = Field(..., min_length=1, max_length=4000)
+    content: str = Field(default="", max_length=4000)
+    attachment_name: str | None = Field(default=None, max_length=255)
+    attachment_mime: str | None = Field(default=None, max_length=120)
+    attachment_data: str | None = Field(default=None, max_length=7500000)
 
     @field_validator("content")
     @classmethod
     def clean_content(cls, v: str) -> str:
-        cleaned = v.strip()
-        if not cleaned:
-            raise ValueError("Message cannot be empty")
-        return cleaned
+        return v.strip()
+
+    @field_validator("attachment_data")
+    @classmethod
+    def validate_attachment(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return None
+        if not v.startswith("data:"):
+            raise ValueError("Invalid attachment encoding.")
+        return v
 
 
 class ChatMessageOut(BaseModel):
@@ -238,6 +278,9 @@ class ChatMessageOut(BaseModel):
     room_id: int
     sender: UserPublic
     content: str
+    attachment_name: str | None = None
+    attachment_mime: str | None = None
+    attachment_data: str | None = None
     is_saved: bool = False
     created_at: datetime
 
@@ -246,7 +289,10 @@ class ChatRoomOut(BaseModel):
     id: int
     name: str
     description: str
+    avatar_url: str | None = None
     room_type: Literal["direct", "group"]
+    created_by: int | None = None
+    owner_id: int | None = None
     members: list[UserPublic]
     unread_count: int
     last_message: ChatMessageOut | None = None

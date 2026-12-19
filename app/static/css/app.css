@@ -1,9 +1,32 @@
-:root,
+:root {
+  --bg-app: #f4f1ee;
+  --bg-shell: rgba(255, 255, 255, 0.84);
+  --bg-sidebar: #ece8e4;
+  --bg-pane: rgba(255, 255, 255, 0.84);
+  --bg-card: rgba(20, 18, 17, 0.04);
+  --bg-elevated: #ffffff;
+  --bg-hover: rgba(20, 18, 17, 0.055);
+  --bg-active: rgba(20, 18, 17, 0.1);
+  --border-subtle: rgba(20, 18, 17, 0.09);
+  --border-strong: rgba(20, 18, 17, 0.16);
+  --text-primary: #151414;
+  --text-secondary: #57524f;
+  --text-muted: #847e79;
+  --accent: #ea580c;
+  --accent-warm: #ea580c;
+  --accent-lime: #4d7c0f;
+  --cta-bg: #141416;
+  --cta-text: #ffffff;
+  --cta-hover: #2a2829;
+  --shadow-glass: 0 22px 54px -14px rgba(20, 18, 17, 0.14);
+  --code-bg: rgba(20, 18, 17, 0.06);
+}
+
 html.dark {
   --bg-app: #0c0c0e;
   --bg-shell: #171618;
   --bg-sidebar: #111113;
-  --bg-pane: rgba(23, 22, 24, 0.9);
+  --bg-pane: rgba(23, 22, 24, 0.92);
   --bg-card: rgba(255, 255, 255, 0.045);
   --bg-elevated: #1c1b1d;
   --bg-hover: rgba(255, 255, 255, 0.06);
@@ -47,6 +70,14 @@ body {
 }
 
 .ambient-bg {
+  background-color: var(--bg-app);
+  background-image:
+    radial-gradient(circle at 20% 14%, rgba(234, 88, 12, 0.1), transparent 42%),
+    radial-gradient(circle at 82% 14%, rgba(101, 163, 13, 0.07), transparent 36%),
+    radial-gradient(circle at 52% 94%, rgba(140, 120, 110, 0.1), transparent 46%);
+}
+
+html.dark .ambient-bg {
   background-color: #0e0e10;
   background-image:
     radial-gradient(circle at 20% 14%, rgba(186, 134, 108, 0.18), transparent 42%),
@@ -96,6 +127,32 @@ body {
   transform: scale(0.985);
 }
 
+/* Collapsible Desktop Sidebar */
+@media (min-width: 1024px) {
+  aside#sidebar.sidebar-collapsed {
+    width: 78px !important;
+  }
+
+  aside#sidebar.sidebar-collapsed .sb-hide {
+    display: none !important;
+  }
+
+  aside#sidebar.sidebar-collapsed .sb-center {
+    justify-content: center !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  aside#sidebar.sidebar-collapsed .sb-stack-header {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  aside#sidebar.sidebar-collapsed .sb-compact-pad {
+    padding: 0.65rem 0.45rem !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -104,11 +161,11 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(168, 162, 158, 0.22);
+  background: rgba(168, 162, 158, 0.25);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(168, 162, 158, 0.42);
+  background: rgba(168, 162, 158, 0.45);
 }
 
 @keyframes fadeSlideUp {
@@ -153,12 +210,23 @@ body {
   animation: shakeX 300ms ease-in-out;
 }
 
+/* Mail prose + text sizes & styles */
 .email-prose {
   color: var(--text-primary);
   font-size: 0.9375rem;
   line-height: 1.68;
   word-break: break-word;
 }
+
+.email-prose.prose-size-sm { font-size: 0.84rem; }
+.email-prose.prose-size-md { font-size: 0.95rem; }
+.email-prose.prose-size-lg { font-size: 1.125rem; }
+.email-prose.prose-size-xl { font-size: 1.3rem; }
+
+.email-prose font[size="2"] { font-size: 0.82rem; }
+.email-prose font[size="3"] { font-size: 0.95rem; }
+.email-prose font[size="5"] { font-size: 1.2rem; }
+.email-prose font[size="6"] { font-size: 1.48rem; }
 
 .email-prose h1,
 .email-prose h2,
@@ -172,7 +240,7 @@ body {
 }
 
 .email-prose h3 {
-  font-size: 1rem;
+  font-size: 1.05em;
   letter-spacing: -0.01em;
 }
 
@@ -247,12 +315,6 @@ body {
   color: var(--accent-lime);
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.email-prose:empty::before {
-  content: attr(data-placeholder);
-  color: var(--text-muted);
-  pointer-events: none;
 }
 
 .kbd-hint {

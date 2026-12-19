@@ -35,15 +35,23 @@
     alertBox.classList.add("hidden");
   }
 
+  document.getElementById("auth-theme-toggle")?.addEventListener("click", () => {
+    window.TobeTheme.toggle();
+    refreshIcons();
+  });
+
   function setMode(mode) {
     activeMode = mode;
     hideAlert();
     tabButtons.forEach((btn) => {
       const isCurrent = btn.dataset.authTab === mode;
-      btn.classList.toggle("bg-white/15", isCurrent);
-      btn.classList.toggle("text-white", isCurrent);
+      btn.classList.toggle("bg-white", isCurrent);
+      btn.classList.toggle("dark:bg-white/15", isCurrent);
+      btn.classList.toggle("text-stone-900", isCurrent);
+      btn.classList.toggle("dark:text-white", isCurrent);
       btn.classList.toggle("shadow-sm", isCurrent);
-      btn.classList.toggle("text-stone-400", !isCurrent);
+      btn.classList.toggle("text-stone-500", !isCurrent);
+      btn.classList.toggle("dark:text-stone-400", !isCurrent);
     });
     loginForm.classList.toggle("hidden", mode !== "login");
     registerForm.classList.toggle("hidden", mode !== "register");

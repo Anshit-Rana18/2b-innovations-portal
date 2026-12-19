@@ -3,8 +3,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "2B Innovations"
-    WORKSPACE_BRAND: str = "ToBe Innovations"
+    APP_NAME: str = "2bCONNECT"
+    WORKSPACE_BRAND: str = "2bCONNECT"
+    COMPANY_FOOTER_NAME: str = "2b INNOVATIONS"
     EMAIL_DOMAIN: str = "@gmail.com"
     ADMIN_EMAIL: str = "ranaanshit3@gmail.com"
     ADMIN_DEFAULT_PASSWORD: str = "@anshit#1"

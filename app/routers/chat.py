@@ -20,6 +20,7 @@ from app.schemas import (
     DirectChatRequest,
     GroupMembersRequest,
     SendChatMessageRequest,
+    UpdateGroupRequest,
     UserPublic,
 )
 from app.security import get_current_user
@@ -33,6 +34,9 @@ def _serialize_message(msg: ChatMessage, saved_ids: set[int] | None = None) -> C
         room_id=msg.room_id,
         sender=UserPublic.model_validate(msg.sender),
         content=msg.content,
+        attachment_name=msg.attachment_name,
+        attachment_mime=msg.attachment_mime,
+        attachment_data=msg.attachment_data,
         is_saved=(msg.id in saved_ids) if saved_ids is not None else False,
         created_at=msg.created_at,
     )
@@ -56,12 +60,24 @@ def _saved_ids_for_user(db: Session, user_id: int) -> set[int]:
     }
 
 
+def _room_owner_id(room: ChatRoom) -> int | None:
+    if room.created_by is not None:
+        return room.created_by
+    owner = next((m for m in room.members if m.member_role == "owner"), None)
+    return owner.user_id if owner else None
+
+
+def _is_group_owner(room: ChatRoom, membership: ChatMember, user_id: int) -> bool:
+    return membership.member_role == "owner" or room.created_by == user_id
+
+
 def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
     members_sorted = sorted(room.members, key=lambda m: (m.user_id == viewer_id, m.user.full_name.lower()))
     member_users = [UserPublic.model_validate(m.user) for m in members_sorted]
 
     viewer_member = next((m for m in room.members if m.user_id == viewer_id), None)
     last_read_id = viewer_member.last_read_message_id if viewer_member else 0
+    visible_from_id = viewer_member.visible_from_message_id if viewer_member else 0
 
     hidden_ids = _hidden_ids_for_user(db, viewer_id)
     saved_ids = _saved_ids_for_user(db, viewer_id)
@@ -69,7 +85,10 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
     last_msg_q = (
         db.query(ChatMessage)
         .options(joinedload(ChatMessage.sender))
-        .filter(ChatMessage.room_id == room.id)
+        .filter(
+            ChatMessage.room_id == room.id,
+            ChatMessage.id > visible_from_id,
+        )
     )
     if hidden_ids:
         last_msg_q = last_msg_q.filter(~ChatMessage.id.in_(list(hidden_ids)))
@@ -77,7 +96,7 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
 
     unread_q = db.query(ChatMessage).filter(
         ChatMessage.room_id == room.id,
-        ChatMessage.id > last_read_id,
+        ChatMessage.id > max(last_read_id, visible_from_id),
         ChatMessage.sender_id != viewer_id,
     )
     if hidden_ids:
@@ -87,16 +106,21 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
     if room.room_type == "direct":
         other = next((m.user for m in room.members if m.user_id != viewer_id), None)
         display_name = other.full_name if other else (viewer_member.user.full_name if viewer_member else "Direct Chat")
-        description = other.internal_email if other else ""
+        description = other.role if other else ""
+        avatar_url = other.avatar_url if other else None
     else:
         display_name = room.name or "Untitled Group"
         description = room.description or ""
+        avatar_url = room.avatar_url
 
     return ChatRoomOut(
         id=room.id,
         name=display_name,
         description=description,
+        avatar_url=avatar_url,
         room_type=room.room_type,  # type: ignore[arg-type]
+        created_by=room.created_by,
+        owner_id=_room_owner_id(room),
         members=member_users,
         unread_count=unread_count,
         last_message=_serialize_message(last_msg, saved_ids) if last_msg else None,
@@ -225,6 +249,7 @@ async def create_group_chat(
     room = ChatRoom(
         name=payload.name,
         description=payload.description,
+        avatar_url=payload.avatar_url,
         room_type="group",
         created_by=current_user.id,
         created_at=now,
@@ -233,11 +258,62 @@ async def create_group_chat(
     db.add(room)
     db.flush()
 
-    db.add(ChatMember(room_id=room.id, user_id=current_user.id, member_role="owner", joined_at=now))
+    db.add(
+        ChatMember(
+            room_id=room.id,
+            user_id=current_user.id,
+            member_role="owner",
+            visible_from_message_id=0,
+            joined_at=now,
+        )
+    )
     for uid in sorted(member_ids):
-        db.add(ChatMember(room_id=room.id, user_id=uid, member_role="member", joined_at=now))
+        db.add(
+            ChatMember(
+                room_id=room.id,
+                user_id=uid,
+                member_role="member",
+                visible_from_message_id=0,
+                joined_at=now,
+            )
+        )
 
     db.commit()
+    room = (
+        db.query(ChatRoom)
+        .options(joinedload(ChatRoom.members).joinedload(ChatMember.user))
+        .filter(ChatRoom.id == room.id)
+        .first()
+    )
+    assert room is not None
+    await _push_room_updates(room, db)
+    return _serialize_room(room, current_user.id, db)
+
+
+@router.patch("/groups/{room_id}", response_model=ChatRoomOut)
+async def update_group_settings(
+    room_id: int,
+    payload: UpdateGroupRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    room, membership = _get_room_for_member(db, room_id, current_user.id)
+    if room.room_type != "group":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only group chats can be edited.")
+    if not _is_group_owner(room, membership, current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the group creator (group admin) can update group name or icon.",
+        )
+
+    room.name = payload.name
+    room.description = payload.description
+    if "avatar_url" in payload.model_fields_set:
+        room.avatar_url = payload.avatar_url
+    room.updated_at = utc_now()
+    db.add(room)
+    db.commit()
+
     room = (
         db.query(ChatRoom)
         .options(joinedload(ChatRoom.members).joinedload(ChatMember.user))
@@ -256,9 +332,14 @@ async def add_group_members(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    room, _ = _get_room_for_member(db, room_id, current_user.id)
+    room, membership = _get_room_for_member(db, room_id, current_user.id)
     if room.room_type != "group":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot add members to a direct chat.")
+    if not _is_group_owner(room, membership, current_user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the group creator (group admin) can add participants.",
+        )
 
     existing_ids = {m.user_id for m in room.members}
     new_ids = {uid for uid in payload.user_ids if uid not in existing_ids}
@@ -266,9 +347,28 @@ async def add_group_members(
         users = db.query(User).filter(User.id.in_(list(new_ids))).all()
         if len(users) != len(new_ids):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid colleague ID.")
+
+        latest_msg = (
+            db.query(ChatMessage.id)
+            .filter(ChatMessage.room_id == room.id)
+            .order_by(ChatMessage.id.desc())
+            .first()
+        )
+        # Newly added members do NOT see previous messages unless include_history=True is ticked
+        visible_from_id = 0 if payload.include_history else (latest_msg[0] if latest_msg else 0)
+
         now = utc_now()
         for u in users:
-            db.add(ChatMember(room_id=room.id, user_id=u.id, member_role="member", joined_at=now))
+            db.add(
+                ChatMember(
+                    room_id=room.id,
+                    user_id=u.id,
+                    member_role="member",
+                    visible_from_message_id=visible_from_id,
+                    last_read_message_id=visible_from_id,
+                    joined_at=now,
+                )
+            )
         db.commit()
 
     room = (
@@ -293,14 +393,39 @@ async def remove_group_member(
     if room.room_type != "group":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot leave or remove from direct chat.")
 
-    if user_id != current_user.id and membership.member_role != "owner" and not current_user.is_admin:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only group owner or admin can remove members.")
+    is_self_leave = user_id == current_user.id
+    is_owner = _is_group_owner(room, membership, current_user.id)
+
+    if not is_self_leave and not is_owner:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the group creator (group admin) can remove other participants.",
+        )
 
     target_member = next((m for m in room.members if m.user_id == user_id), None)
     if not target_member:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not in group.")
 
+    if not is_self_leave and target_member.member_role == "owner":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot remove the group admin.")
+
     db.delete(target_member)
+    db.flush()
+
+    # If the group admin leaves, transfer ownership to the earliest remaining member if any exist
+    if is_self_leave and is_owner:
+        remaining = (
+            db.query(ChatMember)
+            .filter(ChatMember.room_id == room_id)
+            .order_by(ChatMember.joined_at.asc())
+            .first()
+        )
+        if remaining:
+            remaining.member_role = "owner"
+            room.created_by = remaining.user_id
+            db.add(remaining)
+            db.add(room)
+
     db.commit()
 
     await manager.send_to_users([user_id], {"type": "room_removed", "room_id": room_id})
@@ -331,7 +456,10 @@ def list_room_messages(
     msg_q = (
         db.query(ChatMessage)
         .options(joinedload(ChatMessage.sender))
-        .filter(ChatMessage.room_id == room_id)
+        .filter(
+            ChatMessage.room_id == room_id,
+            ChatMessage.id > membership.visible_from_message_id,
+        )
     )
     if hidden_ids:
         msg_q = msg_q.filter(~ChatMessage.id.in_(list(hidden_ids)))
@@ -369,6 +497,40 @@ def mark_room_read(
     return {"ok": True}
 
 
+@router.post("/rooms/{room_id}/clear")
+def clear_chat_except_starred(
+    room_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _, membership = _get_room_for_member(db, room_id, current_user.id)
+    saved_ids = _saved_ids_for_user(db, current_user.id)
+    hidden_ids = _hidden_ids_for_user(db, current_user.id)
+
+    all_room_msg_ids = [
+        row[0]
+        for row in db.query(ChatMessage.id)
+        .filter(
+            ChatMessage.room_id == room_id,
+            ChatMessage.id > membership.visible_from_message_id,
+        )
+        .all()
+    ]
+    now = utc_now()
+    cleared_count = 0
+    for mid in all_room_msg_ids:
+        if mid not in saved_ids and mid not in hidden_ids:
+            db.add(ChatHiddenMessage(message_id=mid, user_id=current_user.id, created_at=now))
+            cleared_count += 1
+
+    if all_room_msg_ids:
+        membership.last_read_message_id = max(membership.last_read_message_id, max(all_room_msg_ids))
+        db.add(membership)
+
+    db.commit()
+    return {"ok": True, "cleared_count": cleared_count, "kept_starred_count": len(saved_ids & set(all_room_msg_ids))}
+
+
 @router.post("/rooms/{room_id}/messages", status_code=status.HTTP_201_CREATED, response_model=ChatMessageOut)
 async def send_room_message(
     room_id: int,
@@ -376,6 +538,12 @@ async def send_room_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not payload.content and not payload.attachment_data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please enter a message or attach a file.",
+        )
+
     room, membership = _get_room_for_member(db, room_id, current_user.id)
     now = utc_now()
 
@@ -383,6 +551,9 @@ async def send_room_message(
         room_id=room.id,
         sender_id=current_user.id,
         content=payload.content,
+        attachment_name=payload.attachment_name,
+        attachment_mime=payload.attachment_mime,
+        attachment_data=payload.attachment_data,
         created_at=now,
     )
     db.add(msg)
@@ -457,9 +628,18 @@ async def delete_chat_message(
     msg = db.query(ChatMessage).filter(ChatMessage.id == message_id).first()
     if not msg:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
-    room, _ = _get_room_for_member(db, msg.room_id, current_user.id)
+    room, membership = _get_room_for_member(db, msg.room_id, current_user.id)
 
-    if for_everyone and (msg.sender_id == current_user.id or current_user.is_admin):
+    if for_everyone:
+        can_delete_all = (
+            msg.sender_id == current_user.id
+            or (room.room_type == "group" and _is_group_owner(room, membership, current_user.id))
+        )
+        if not can_delete_all:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the sender or group admin can delete this message for everyone.",
+            )
         member_ids = [m.user_id for m in room.members]
         db.delete(msg)
         db.commit()
@@ -469,7 +649,6 @@ async def delete_chat_message(
         )
         return {"ok": True, "deleted_for_everyone": True}
 
-    # Manual delete for current user (also removes saved protection)
     saved = (
         db.query(ChatSavedMessage)
         .filter(

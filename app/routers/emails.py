@@ -94,14 +94,24 @@ def get_stats(
         .all()
     )
 
+    # Inbox contains all mails we receive
     inbox_states = [s for s in states if s.mailbox_role in ("to", "cc") and not s.is_deleted]
     unread_count = sum(1 for s in inbox_states if not s.is_read)
-    sent_states = [s for s in states if s.mailbox_role == "sender" and not s.is_deleted]
 
+    # Sent contains only general mails that we send
+    sent_states = [
+        s
+        for s in states
+        if s.mailbox_role == "sender" and not s.is_deleted and s.email.category == "general"
+    ]
+
+    # Daily Reports contains only morning_report & eod_report mails that we send
     daily_report_ids = {
         s.email_id
         for s in states
-        if not s.is_deleted and s.email.category in ("morning_report", "eod_report")
+        if s.mailbox_role == "sender"
+        and not s.is_deleted
+        and s.email.category in ("morning_report", "eod_report")
     }
     starred_ids = {s.email_id for s in states if not s.is_deleted and s.is_starred}
     trash_ids = {s.email_id for s in states if s.is_deleted}
@@ -143,7 +153,7 @@ def get_stats(
     for m in memberships:
         q = db.query(ChatMessage).filter(
             ChatMessage.room_id == m.room_id,
-            ChatMessage.id > m.last_read_message_id,
+            ChatMessage.id > max(m.last_read_message_id, m.visible_from_message_id),
             ChatMessage.sender_id != current_user.id,
         )
         if hidden_ids:
@@ -187,12 +197,16 @@ def list_emails(
             EmailMailboxState.is_deleted.is_(False),
         )
     elif folder == "sent":
+        # Sent section only shows general mails that we send
         query = query.filter(
             EmailMailboxState.mailbox_role == "sender",
             EmailMailboxState.is_deleted.is_(False),
+            Email.category == "general",
         )
     elif folder == "daily_reports":
+        # Daily Reports section only shows Morning Plan and EOD reports that we send
         query = query.filter(
+            EmailMailboxState.mailbox_role == "sender",
             EmailMailboxState.is_deleted.is_(False),
             Email.category.in_(["morning_report", "eod_report"]),
         )
@@ -365,7 +379,6 @@ async def send_email(
     db.commit()
     db.refresh(email)
 
-    # Real-time WebSocket push to every recipient & CC without page refresh
     for recipient_uid, rec_state in recipient_states:
         serialized_for_rec = _serialize_email(email, rec_state, user_map).model_dump(mode="json")
         await manager.send_to_users(

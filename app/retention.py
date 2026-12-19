@@ -51,11 +51,8 @@ def apply_retention_for_user(db: Session, user: User) -> dict[str, int]:
 
     if user.chat_retention_days in (1, 30):
         cutoff = now - timedelta(days=user.chat_retention_days)
-        room_ids = [
-            row[0]
-            for row in db.query(ChatMember.room_id).filter(ChatMember.user_id == user.id).all()
-        ]
-        if room_ids:
+        memberships = db.query(ChatMember).filter(ChatMember.user_id == user.id).all()
+        if memberships:
             saved_ids = {
                 row[0]
                 for row in db.query(ChatSavedMessage.message_id)
@@ -68,18 +65,21 @@ def apply_retention_for_user(db: Session, user: User) -> dict[str, int]:
                 .filter(ChatHiddenMessage.user_id == user.id)
                 .all()
             }
-            old_msgs = (
-                db.query(ChatMessage.id)
-                .filter(
-                    ChatMessage.room_id.in_(room_ids),
-                    ChatMessage.created_at < cutoff,
+            for m in memberships:
+                old_msgs = (
+                    db.query(ChatMessage.id)
+                    .filter(
+                        ChatMessage.room_id == m.room_id,
+                        ChatMessage.id > m.visible_from_message_id,
+                        ChatMessage.created_at < cutoff,
+                    )
+                    .all()
                 )
-                .all()
-            )
-            for (mid,) in old_msgs:
-                if mid not in saved_ids and mid not in hidden_ids:
-                    db.add(ChatHiddenMessage(message_id=mid, user_id=user.id, created_at=now))
-                    deleted_chat += 1
+                for (mid,) in old_msgs:
+                    if mid not in saved_ids and mid not in hidden_ids:
+                        db.add(ChatHiddenMessage(message_id=mid, user_id=user.id, created_at=now))
+                        hidden_ids.add(mid)
+                        deleted_chat += 1
 
     if deleted_mail or deleted_chat:
         db.commit()

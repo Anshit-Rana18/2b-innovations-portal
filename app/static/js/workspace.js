@@ -1151,24 +1151,25 @@
         const within15Mins = Date.now() - new Date(msg.created_at).getTime() <= UNSEND_LIMIT_MS;
         const showUnsend = canDeleteForEveryone && within15Mins;
         const hasAttachment = Boolean(getAttachmentSrc(msg));
-        const isOnlyImage = !msg.content && hasAttachment && isImageAttachment(msg);
-        const bubblePad = isOnlyImage ? "p-1.5" : "px-3 py-2";
+        const cleanContent = (msg.content || "").replace(/^\s+|\s+$/g, "");
+        const isOnlyImage = !cleanContent && hasAttachment && isImageAttachment(msg);
+        const bubblePad = isOnlyImage ? "p-1.5" : "px-3.5 py-1.5";
         const bubbleColors = isOwn
           ? "bg-stone-900 dark:bg-white text-white dark:text-[#121214] rounded-tr-sm shadow-sm"
           : "bento-card text-stone-900 dark:text-[#f7f5f3] rounded-tl-sm";
 
-        const textBlock = msg.content
-          ? `<div class="whitespace-pre-wrap break-words">${linkifyText(msg.content)}</div>`
+        const textBlock = cleanContent
+          ? `<div class="whitespace-pre-wrap break-words">${linkifyText(cleanContent)}</div>`
           : "";
         const attBlock = renderAttachmentHtml(msg, isOwn);
-        const spacerClass = msg.content && hasAttachment ? "gap-1.5" : "";
+        const spacerClass = cleanContent && hasAttachment ? "gap-1.5" : "";
 
         return `
           <div class="group flex items-start gap-2.5 ${isOwn ? "flex-row-reverse" : ""} animate-fade-slide">
             <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white shrink-0 mt-0.5 overflow-hidden" style="background-color:${escapeHtml(
               msg.sender.avatar_url ? "transparent" : msg.sender.avatar_color
             )}">${renderAvatarInner(msg.sender)}</div>
-            <div class="max-w-[80%] sm:max-w-[70%] space-y-1 ${isOwn ? "items-end text-right" : ""}">
+            <div class="flex flex-col gap-1 max-w-[82%] sm:max-w-[70%] ${isOwn ? "items-end text-right" : "items-start"}">
               <div class="flex items-center gap-1.5 text-[11px] ${isOwn ? "justify-end" : ""}">
                 <span class="font-semibold text-stone-900 dark:text-[#f7f5f3]">${escapeHtml(
                   isOwn ? "You" : msg.sender.full_name
@@ -1189,8 +1190,8 @@
                 }
               </div>
 
-              <div class="flex items-center gap-1.5 ${isOwn ? "flex-row-reverse" : ""}">
-                <div class="inline-flex flex-col ${spacerClass} text-left ${bubblePad} rounded-2xl text-[13px] leading-snug break-words max-w-full ${bubbleColors}">${textBlock}${attBlock}</div>
+              <div class="flex items-center gap-1.5 max-w-full ${isOwn ? "flex-row-reverse" : ""}">
+                <div class="w-fit min-w-0 inline-flex flex-col ${spacerClass} text-left ${bubblePad} rounded-2xl text-[13px] leading-snug break-words max-w-full ${bubbleColors}">${textBlock}${attBlock}</div>
 
                 <div class="relative shrink-0">
                   <button

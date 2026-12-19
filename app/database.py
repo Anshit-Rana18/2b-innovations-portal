@@ -19,6 +19,8 @@ def _normalize_database_url(url: str) -> str:
 
 settings = get_settings()
 DATABASE_URL = _normalize_database_url(settings.DATABASE_URL)
+UPLOAD_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 connect_args = {}
 if DATABASE_URL.startswith("sqlite"):
@@ -69,11 +71,15 @@ def ensure_schema_updates() -> None:
 
     if inspector.has_table("chat_members"):
         mem_cols = {col["name"] for col in inspector.get_columns("chat_members")}
+        stmts = []
         if "visible_from_message_id" not in mem_cols:
+            stmts.append("ALTER TABLE chat_members ADD COLUMN visible_from_message_id INTEGER NOT NULL DEFAULT 0")
+        if "last_delivered_message_id" not in mem_cols:
+            stmts.append("ALTER TABLE chat_members ADD COLUMN last_delivered_message_id INTEGER NOT NULL DEFAULT 0")
+        if stmts:
             with engine.begin() as conn:
-                conn.execute(
-                    text("ALTER TABLE chat_members ADD COLUMN visible_from_message_id INTEGER NOT NULL DEFAULT 0")
-                )
+                for stmt in stmts:
+                    conn.execute(text(stmt))
 
     if inspector.has_table("chat_messages"):
         msg_cols = {col["name"] for col in inspector.get_columns("chat_messages")}
@@ -84,6 +90,10 @@ def ensure_schema_updates() -> None:
             stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_mime VARCHAR(120)")
         if "attachment_data" not in msg_cols:
             stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_data TEXT")
+        if "attachment_url" not in msg_cols:
+            stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_url VARCHAR(500)")
+        if "attachment_size" not in msg_cols:
+            stmts.append("ALTER TABLE chat_messages ADD COLUMN attachment_size INTEGER")
         if stmts:
             with engine.begin() as conn:
                 for stmt in stmts:

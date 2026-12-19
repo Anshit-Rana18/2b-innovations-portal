@@ -315,3 +315,82 @@ def test_realtime_websocket_and_admin_remove_user():
 
     assert anshit.delete(f"/api/admin/users/{sameer_user['id']}").status_code == 200
     assert all(u["id"] != sameer_user["id"] for u in anshit.get("/api/admin/users").json())
+
+
+def test_upload_limits_delivery_ticks_and_15min_unsend():
+    anshit = TestClient(app)
+    anshit.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS})
+
+    sameer = TestClient(app)
+    sameer_user = sameer.post(
+        "/api/auth/register",
+        json={"full_name": "Sameer", "role": "Engineer", "email": "sameer.ticks@gmail.com", "password": "Password@123"},
+    ).json()["user"]
+
+    # 1) Multipart image upload limit (2 MB max) & valid upload + file download toggle
+    oversize_img = b"\x89PNG\r\n\x1a\n" + (b"0" * (2 * 1024 * 1024 + 64))
+    res_big_img = anshit.post(
+        "/api/chat/upload",
+        files={"file": ("huge.png", oversize_img, "image/png")},
+    )
+    assert res_big_img.status_code == 413
+
+    valid_img = b"\x89PNG\r\n\x1a\n" + (b"A" * 256)
+    res_ok_img = anshit.post(
+        "/api/chat/upload",
+        files={"file": ("avatar.png", valid_img, "image/png")},
+    )
+    assert res_ok_img.status_code == 200
+    upload_meta = res_ok_img.json()
+    assert upload_meta["attachment_url"].startswith("/api/chat/files/")
+    assert upload_meta["attachment_size"] == len(valid_img)
+
+    inline_resp = anshit.get(upload_meta["attachment_url"])
+    assert inline_resp.status_code == 200
+    assert inline_resp.content == valid_img
+
+    dl_resp = anshit.get(f"{upload_meta['attachment_url']}?download=1")
+    assert dl_resp.status_code == 200
+    assert "attachment" in (dl_resp.headers.get("content-disposition") or "").lower()
+
+    # 2) Delivery & read ticks: sent -> delivered -> read
+    dm_room = anshit.post("/api/chat/direct", json={"target_user_id": sameer_user["id"]}).json()
+    msg = anshit.post(
+        f"/api/chat/rooms/{dm_room['id']}/messages",
+        json={
+            "content": "Checking ticks",
+            "attachment_name": upload_meta["attachment_name"],
+            "attachment_mime": upload_meta["attachment_mime"],
+            "attachment_url": upload_meta["attachment_url"],
+            "attachment_size": upload_meta["attachment_size"],
+        },
+    ).json()
+    assert msg["delivery_status"] == "sent"
+
+    with sameer.websocket_connect("/ws") as _ws_sameer:
+        msgs_after_connect = anshit.get(f"/api/chat/rooms/{dm_room['id']}/messages").json()
+        assert msgs_after_connect[-1]["delivery_status"] == "delivered"
+
+        # Recipient reads room -> status upgrades to read
+        sameer.get(f"/api/chat/rooms/{dm_room['id']}/messages")
+        msgs_after_read = anshit.get(f"/api/chat/rooms/{dm_room['id']}/messages").json()
+        assert msgs_after_read[-1]["delivery_status"] == "read"
+
+    # 3) 15-minute unsend rule
+    old_msg = anshit.post(
+        f"/api/chat/rooms/{dm_room['id']}/messages",
+        json={"content": "Old message"},
+    ).json()
+    db = SessionLocal()
+    try:
+        row = db.query(ChatMessage).filter(ChatMessage.id == old_msg["id"]).first()
+        row.created_at = datetime.now(timezone.utc) - timedelta(minutes=20)
+        db.commit()
+    finally:
+        db.close()
+
+    unsend_old = anshit.delete(f"/api/chat/messages/{old_msg['id']}?for_everyone=true")
+    assert unsend_old.status_code == 400
+
+    unsend_fresh = anshit.delete(f"/api/chat/messages/{msg['id']}?for_everyone=true")
+    assert unsend_fresh.status_code == 200

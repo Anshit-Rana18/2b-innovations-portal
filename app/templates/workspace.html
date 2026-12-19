@@ -3,7 +3,7 @@
 {% block title %}2bCONNECT — Internal Chat & Mail{% endblock %}
 
 {% block content %}
-<div id="workspace-app" class="h-screen w-screen overflow-hidden p-0 lg:p-3 flex flex-col lg:flex-row relative">
+<div id="workspace-app" class="h-dvh-safe w-screen overflow-hidden p-0 lg:p-3 flex flex-col lg:flex-row relative">
   <!-- Outer Rounded Workspace Shell -->
   <div class="flex-1 min-h-0 min-w-0 flex flex-col lg:flex-row lg:rounded-[24px] lg:border lg:border-stone-300/70 lg:dark:border-white/[0.08] overflow-hidden shadow-2xl bg-white/70 dark:bg-[#161517]/88 backdrop-blur-2xl">
     <!-- Mobile Top Bar -->
@@ -448,11 +448,11 @@
 
             <label
               for="chat-file-input"
-              title="Upload image, PDF, or document"
+              title="Upload image (max 2MB) or PDF / file / zip (max 100MB)"
               class="p-2.5 rounded-full border border-stone-300/80 dark:border-white/10 hover:bg-stone-200/70 dark:hover:bg-white/10 text-stone-600 dark:text-[#d6d1cd] shrink-0 cursor-pointer transition-colors"
             >
               <i data-lucide="paperclip" class="w-4 h-4"></i>
-              <input id="chat-file-input" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv,.zip" class="hidden" />
+              <input id="chat-file-input" type="file" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.7z" class="hidden" />
             </label>
 
             <textarea
@@ -628,6 +628,26 @@
                 <i data-lucide="trash" class="w-3.5 h-3.5"></i>
                 <span>Delete Forever</span>
               </button>
+              <!-- 3-Dots Mail Actions Menu -->
+              <div class="relative">
+                <button id="btn-mail-more" type="button" title="More actions" class="p-2 rounded-full border border-stone-300/80 dark:border-white/10 hover:bg-stone-200/60 dark:hover:bg-white/[0.07] text-stone-600 dark:text-[#d6d1cd] transition-colors">
+                  <i data-lucide="more-vertical" class="w-4 h-4"></i>
+                </button>
+                <div id="mail-more-menu" class="hidden absolute right-0 top-full mt-1.5 w-44 elevated-card rounded-2xl py-1.5 z-40 text-xs shadow-2xl">
+                  <button id="mail-menu-star" type="button" class="w-full px-3.5 py-2 text-left hover:bg-stone-200/60 dark:hover:bg-white/10 flex items-center gap-2 text-stone-800 dark:text-[#f7f5f3]">
+                    <i data-lucide="star" class="w-3.5 h-3.5 text-amber-400"></i>
+                    <span>Star / Unstar</span>
+                  </button>
+                  <button id="mail-menu-download" type="button" class="w-full px-3.5 py-2 text-left hover:bg-stone-200/60 dark:hover:bg-white/10 flex items-center gap-2 text-stone-800 dark:text-[#f7f5f3]">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                    <span>Download Mail</span>
+                  </button>
+                  <button id="mail-menu-delete" type="button" class="w-full px-3.5 py-2 text-left hover:bg-rose-500/10 flex items-center gap-2 text-rose-500">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    <span>Delete Mail</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1419,6 +1439,42 @@
         Save Profile Changes
       </button>
     </form>
+  </div>
+</div>
+
+<!-- IMAGE PREVIEW LIGHTBOX MODAL -->
+<div id="image-lightbox" class="hidden fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+  <div class="relative max-w-4xl max-h-[90vh] flex flex-col items-center gap-3 animate-modal-in">
+    <div class="w-full flex items-center justify-between gap-4 text-white">
+      <span id="lightbox-filename" class="text-xs font-medium truncate opacity-90"></span>
+      <button id="lightbox-close" type="button" class="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white">
+        <i data-lucide="x" class="w-4 h-4"></i>
+      </button>
+    </div>
+    <img id="lightbox-img" src="" alt="Preview" class="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl border border-white/15" />
+  </div>
+</div>
+
+<!-- CONFIRM ACTION MODAL (Clear Chat & Unsend) -->
+<div id="confirm-action-modal" class="hidden fixed inset-0 z-[65] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+  <div class="elevated-card w-full max-w-sm rounded-[24px] overflow-hidden animate-modal-in p-5 space-y-4">
+    <div class="flex items-start gap-3">
+      <div class="w-10 h-10 rounded-full bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+        <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+      </div>
+      <div>
+        <h3 id="confirm-action-title" class="font-display font-bold text-sm text-stone-900 dark:text-[#f7f5f3]">Confirm</h3>
+        <p id="confirm-action-desc" class="text-xs text-stone-500 dark:text-[#a69f9a] mt-1 leading-relaxed"></p>
+      </div>
+    </div>
+    <div class="flex items-center justify-end gap-2 pt-1">
+      <button id="confirm-action-cancel" type="button" class="px-4 py-2 rounded-full text-xs font-medium text-stone-600 dark:text-[#d6d1cd] hover:bg-stone-200/60 dark:hover:bg-white/10">
+        Cancel
+      </button>
+      <button id="confirm-action-ok" type="button" class="px-4 py-2 rounded-full text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white">
+        Confirm
+      </button>
+    </div>
   </div>
 </div>
 

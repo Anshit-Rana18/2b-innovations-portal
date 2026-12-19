@@ -256,7 +256,9 @@ class SendChatMessageRequest(BaseModel):
     content: str = Field(default="", max_length=4000)
     attachment_name: str | None = Field(default=None, max_length=255)
     attachment_mime: str | None = Field(default=None, max_length=120)
-    attachment_data: str | None = Field(default=None, max_length=7500000)
+    attachment_data: str | None = Field(default=None, max_length=3500000)
+    attachment_url: str | None = Field(default=None, max_length=500)
+    attachment_size: int | None = Field(default=None, ge=0)
 
     @field_validator("content")
     @classmethod
@@ -281,7 +283,10 @@ class ChatMessageOut(BaseModel):
     attachment_name: str | None = None
     attachment_mime: str | None = None
     attachment_data: str | None = None
+    attachment_url: str | None = None
+    attachment_size: int | None = None
     is_saved: bool = False
+    delivery_status: Literal["sent", "delivered", "read"] = "sent"
     created_at: datetime
 
 

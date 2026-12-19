@@ -1,7 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
-from app.database import get_db
+from app.database import UPLOAD_DIR, get_db
 from app.models import (
     ChatHiddenMessage,
     ChatMember,
@@ -27,8 +33,35 @@ from app.security import get_current_user
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
+MAX_IMAGE_BYTES = 2 * 1024 * 1024       # 2 MB for images
+MAX_FILE_BYTES = 100 * 1024 * 1024      # 100 MB for documents / PDFs / archives
+UNSEND_WINDOW = timedelta(minutes=15)   # 15-minute unsend limit
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 
-def _serialize_message(msg: ChatMessage, saved_ids: set[int] | None = None) -> ChatMessageOut:
+
+def _safe_filename(name: str) -> str:
+    base = Path(name or "file").name
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._")
+    return cleaned[:120] or "file"
+
+
+def _compute_delivery_status(msg: ChatMessage, members: list[ChatMember]) -> str:
+    others = [m for m in members if m.user_id != msg.sender_id]
+    if not others:
+        return "read"
+    if all(m.last_read_message_id >= msg.id for m in others):
+        return "read"
+    if all(m.last_delivered_message_id >= msg.id for m in others):
+        return "delivered"
+    return "sent"
+
+
+def _serialize_message(
+    msg: ChatMessage,
+    saved_ids: set[int] | None = None,
+    members: list[ChatMember] | None = None,
+) -> ChatMessageOut:
+    status_val = _compute_delivery_status(msg, members) if members is not None else "sent"
     return ChatMessageOut(
         id=msg.id,
         room_id=msg.room_id,
@@ -37,7 +70,10 @@ def _serialize_message(msg: ChatMessage, saved_ids: set[int] | None = None) -> C
         attachment_name=msg.attachment_name,
         attachment_mime=msg.attachment_mime,
         attachment_data=msg.attachment_data,
+        attachment_url=msg.attachment_url,
+        attachment_size=msg.attachment_size,
         is_saved=(msg.id in saved_ids) if saved_ids is not None else False,
+        delivery_status=status_val,  # type: ignore[arg-type]
         created_at=msg.created_at,
     )
 
@@ -123,7 +159,7 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
         owner_id=_room_owner_id(room),
         members=member_users,
         unread_count=unread_count,
-        last_message=_serialize_message(last_msg, saved_ids) if last_msg else None,
+        last_message=_serialize_message(last_msg, saved_ids, room.members) if last_msg else None,
         updated_at=room.updated_at,
     )
 
@@ -152,17 +188,120 @@ async def _push_room_updates(room: ChatRoom, db: Session, event_type: str = "roo
         )
 
 
+async def mark_delivered_for_user(db: Session, user_id: int) -> None:
+    """Marks all current room messages as delivered for `user_id` and notifies senders live."""
+    memberships = (
+        db.query(ChatMember)
+        .options(joinedload(ChatMember.room).joinedload(ChatRoom.members))
+        .filter(ChatMember.user_id == user_id)
+        .all()
+    )
+    updates: list[tuple[int, int, list[int]]] = []
+    for m in memberships:
+        latest = (
+            db.query(ChatMessage.id)
+            .filter(ChatMessage.room_id == m.room_id)
+            .order_by(ChatMessage.id.desc())
+            .first()
+        )
+        if latest and latest[0] > m.last_delivered_message_id:
+            m.last_delivered_message_id = latest[0]
+            db.add(m)
+            other_ids = [om.user_id for om in m.room.members if om.user_id != user_id]
+            if other_ids:
+                updates.append((m.room_id, m.last_delivered_message_id, other_ids))
+
+    if updates:
+        db.commit()
+        for room_id, deliv_id, other_ids in updates:
+            await manager.send_to_users(
+                other_ids,
+                {
+                    "type": "receipt_updated",
+                    "room_id": room_id,
+                    "user_id": user_id,
+                    "last_delivered_message_id": deliv_id,
+                },
+            )
+
+
 @router.get("/online")
 def get_online_users(_current_user: User = Depends(get_current_user)):
     return {"online_user_ids": manager.get_online_user_ids()}
 
 
+@router.post("/upload")
+async def upload_chat_attachment(
+    file: UploadFile = File(...),
+    _current_user: User = Depends(get_current_user),
+):
+    safe_name = _safe_filename(file.filename or "attachment")
+    mime = (file.content_type or "application/octet-stream").lower()
+    ext = Path(safe_name).suffix.lower()
+    is_image = mime.startswith("image/") or ext in IMAGE_EXTS
+    max_bytes = MAX_IMAGE_BYTES if is_image else MAX_FILE_BYTES
+    limit_label = "2 MB" if is_image else "100 MB"
+
+    stored_name = f"{uuid.uuid4().hex}_{safe_name}"
+    dest = UPLOAD_DIR / stored_name
+    total_bytes = 0
+
+    try:
+        with dest.open("wb") as out_f:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail=f"{'Image' if is_image else 'File'} exceeds the {limit_label} maximum size.",
+                    )
+                out_f.write(chunk)
+    except HTTPException:
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        if dest.exists():
+            dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"Failed to upload file: {exc}") from exc
+
+    return {
+        "attachment_name": safe_name,
+        "attachment_mime": mime,
+        "attachment_url": f"/api/chat/files/{stored_name}",
+        "attachment_size": total_bytes,
+    }
+
+
+@router.get("/files/{stored_name}")
+def download_chat_attachment(
+    stored_name: str,
+    download: bool = Query(default=False),
+    _current_user: User = Depends(get_current_user),
+):
+    if "/" in stored_name or "\\" in stored_name or ".." in stored_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
+    file_path = UPLOAD_DIR / stored_name
+    if not file_path.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found.")
+
+    original_name = stored_name.split("_", 1)[1] if "_" in stored_name else stored_name
+    if download:
+        return FileResponse(path=str(file_path), filename=original_name, media_type="application/octet-stream")
+    return FileResponse(path=str(file_path))
+
+
 @router.get("/rooms", response_model=list[ChatRoomOut])
-def list_chat_rooms(
+async def list_chat_rooms(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     apply_retention_for_user(db, current_user)
+    await mark_delivered_for_user(db, current_user.id)
+
     room_ids = [
         row[0]
         for row in db.query(ChatMember.room_id).filter(ChatMember.user_id == current_user.id).all()
@@ -354,7 +493,6 @@ async def add_group_members(
             .order_by(ChatMessage.id.desc())
             .first()
         )
-        # Newly added members do NOT see previous messages unless include_history=True is ticked
         visible_from_id = 0 if payload.include_history else (latest_msg[0] if latest_msg else 0)
 
         now = utc_now()
@@ -366,6 +504,7 @@ async def add_group_members(
                     member_role="member",
                     visible_from_message_id=visible_from_id,
                     last_read_message_id=visible_from_id,
+                    last_delivered_message_id=visible_from_id,
                     joined_at=now,
                 )
             )
@@ -412,7 +551,6 @@ async def remove_group_member(
     db.delete(target_member)
     db.flush()
 
-    # If the group admin leaves, transfer ownership to the earliest remaining member if any exist
     if is_self_leave and is_owner:
         remaining = (
             db.query(ChatMember)
@@ -441,14 +579,14 @@ async def remove_group_member(
 
 
 @router.get("/rooms/{room_id}/messages", response_model=list[ChatMessageOut])
-def list_room_messages(
+async def list_room_messages(
     room_id: int,
     limit: int = Query(default=100, ge=1, le=200),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     apply_retention_for_user(db, current_user)
-    _, membership = _get_room_for_member(db, room_id, current_user.id)
+    room, membership = _get_room_for_member(db, room_id, current_user.id)
 
     hidden_ids = _hidden_ids_for_user(db, current_user.id)
     saved_ids = _saved_ids_for_user(db, current_user.id)
@@ -469,31 +607,68 @@ def list_room_messages(
 
     if messages:
         latest_id = messages[-1].id
+        changed = False
+        if latest_id > membership.last_delivered_message_id:
+            membership.last_delivered_message_id = latest_id
+            changed = True
         if latest_id > membership.last_read_message_id:
             membership.last_read_message_id = latest_id
+            changed = True
+        if changed:
             db.add(membership)
             db.commit()
+            other_ids = [m.user_id for m in room.members if m.user_id != current_user.id]
+            if other_ids:
+                await manager.send_to_users(
+                    other_ids,
+                    {
+                        "type": "receipt_updated",
+                        "room_id": room_id,
+                        "user_id": current_user.id,
+                        "last_delivered_message_id": membership.last_delivered_message_id,
+                        "last_read_message_id": membership.last_read_message_id,
+                    },
+                )
 
-    return [_serialize_message(m, saved_ids) for m in messages]
+    return [_serialize_message(m, saved_ids, room.members) for m in messages]
 
 
 @router.post("/rooms/{room_id}/read")
-def mark_room_read(
+async def mark_room_read(
     room_id: int,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _, membership = _get_room_for_member(db, room_id, current_user.id)
+    room, membership = _get_room_for_member(db, room_id, current_user.id)
     latest = (
         db.query(ChatMessage.id)
         .filter(ChatMessage.room_id == room_id)
         .order_by(ChatMessage.id.desc())
         .first()
     )
-    if latest and latest[0] > membership.last_read_message_id:
-        membership.last_read_message_id = latest[0]
-        db.add(membership)
-        db.commit()
+    if latest:
+        changed = False
+        if latest[0] > membership.last_delivered_message_id:
+            membership.last_delivered_message_id = latest[0]
+            changed = True
+        if latest[0] > membership.last_read_message_id:
+            membership.last_read_message_id = latest[0]
+            changed = True
+        if changed:
+            db.add(membership)
+            db.commit()
+            other_ids = [m.user_id for m in room.members if m.user_id != current_user.id]
+            if other_ids:
+                await manager.send_to_users(
+                    other_ids,
+                    {
+                        "type": "receipt_updated",
+                        "room_id": room_id,
+                        "user_id": current_user.id,
+                        "last_delivered_message_id": membership.last_delivered_message_id,
+                        "last_read_message_id": membership.last_read_message_id,
+                    },
+                )
     return {"ok": True}
 
 
@@ -538,7 +713,7 @@ async def send_room_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if not payload.content and not payload.attachment_data:
+    if not payload.content and not payload.attachment_data and not payload.attachment_url:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Please enter a message or attach a file.",
@@ -554,6 +729,8 @@ async def send_room_message(
         attachment_name=payload.attachment_name,
         attachment_mime=payload.attachment_mime,
         attachment_data=payload.attachment_data,
+        attachment_url=payload.attachment_url,
+        attachment_size=payload.attachment_size,
         created_at=now,
     )
     db.add(msg)
@@ -561,8 +738,18 @@ async def send_room_message(
 
     room.updated_at = now
     membership.last_read_message_id = msg.id
+    membership.last_delivered_message_id = msg.id
     db.add(room)
     db.add(membership)
+
+    # Mark delivered immediately for recipients currently connected via WebSocket
+    online_ids = set(manager.get_online_user_ids())
+    for m in room.members:
+        if m.user_id != current_user.id and m.user_id in online_ids:
+            if msg.id > m.last_delivered_message_id:
+                m.last_delivered_message_id = msg.id
+                db.add(m)
+
     db.commit()
 
     msg = (
@@ -572,7 +759,7 @@ async def send_room_message(
         .first()
     )
     assert msg is not None
-    msg_out = _serialize_message(msg, set())
+    msg_out = _serialize_message(msg, set(), room.members)
 
     recipient_ids = {m.user_id for m in room.members}
     room_label = room.name if room.room_type == "group" else current_user.full_name
@@ -638,8 +825,16 @@ async def delete_chat_message(
         if not can_delete_all:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the sender or group admin can delete this message for everyone.",
+                detail="Only the sender or group admin can unsend this message.",
             )
+
+        msg_time = msg.created_at if msg.created_at.tzinfo is not None else msg.created_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - msg_time > UNSEND_WINDOW:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Unsend is only available within 15 minutes of sending.",
+            )
+
         member_ids = [m.user_id for m in room.members]
         db.delete(msg)
         db.commit()

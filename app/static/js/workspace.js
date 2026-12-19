@@ -301,6 +301,11 @@
       renderChatLists();
     }
     refreshIcons();
+
+    document.querySelectorAll("#detail-body img").forEach((img) => {
+      img.classList.add("cursor-pointer", "max-w-full", "rounded-xl");
+      img.addEventListener("click", () => openImageLightbox(img.src, img.alt || "Attachment preview"));
+    });
   }
 
   // ==================== USER PROFILE & COLLEAGUES ====================
@@ -677,6 +682,11 @@
     document.getElementById("action-delete-forever").classList.toggle("hidden", !inTrash);
 
     refreshIcons();
+
+    document.querySelectorAll("#detail-body img").forEach((img) => {
+      img.classList.add("cursor-pointer", "max-w-full", "rounded-xl");
+      img.addEventListener("click", () => openImageLightbox(img.src, img.alt || "Attachment preview"));
+    });
   }
 
   async function updateEmailFlags(emailId, patch) {
@@ -745,6 +755,11 @@
     }
     document.getElementById("calendar-grid").innerHTML = cells.join("");
     refreshIcons();
+
+    document.querySelectorAll("#detail-body img").forEach((img) => {
+      img.classList.add("cursor-pointer", "max-w-full", "rounded-xl");
+      img.addEventListener("click", () => openImageLightbox(img.src, img.alt || "Attachment preview"));
+    });
   }
 
   // ==================== CHAT: ALL USERS + GROUPS ====================
@@ -1027,38 +1042,93 @@
     document.getElementById("chat-message-input").focus();
   }
 
-  function renderAttachmentHtml(msg, isOwn) {
-    if (!msg.attachment_data) return "";
-    const mime = msg.attachment_mime || "";
-    const name = msg.attachment_name || "Attachment";
-    if (mime.startsWith("image/")) {
-      return `
-        <div class="mt-1.5">
-          <a href="${escapeHtml(msg.attachment_data)}" download="${escapeHtml(name)}" target="_blank" rel="noopener noreferrer" class="block">
-            <img src="${escapeHtml(msg.attachment_data)}" alt="${escapeHtml(name)}" class="max-h-56 rounded-xl border border-black/10 dark:border-white/10 object-contain" />
-          </a>
-        </div>
-      `;
-    }
-    return `
-      <a
-        href="${escapeHtml(msg.attachment_data)}"
-        download="${escapeHtml(name)}"
-        class="mt-1.5 flex items-center gap-2 px-3 py-2 rounded-xl border ${
-          isOwn
-            ? "border-black/15 bg-black/5 text-[#121214]"
-            : "border-stone-300/60 dark:border-white/12 bg-stone-200/50 dark:bg-white/[0.06] text-stone-900 dark:text-[#f7f5f3]"
-        } text-xs hover:opacity-90"
-      >
-        <i data-lucide="file-text" class="w-4 h-4 shrink-0"></i>
-        <span class="truncate font-medium">${escapeHtml(name)}</span>
-        <i data-lucide="download" class="w-3.5 h-3.5 shrink-0 ml-auto"></i>
-      </a>
-    `;
+  let pendingConfirmCallback = null;
+
+  function openConfirmModal(title, desc, confirmLabel, onConfirm) {
+    document.getElementById("confirm-action-title").textContent = title || "Confirm";
+    document.getElementById("confirm-action-desc").textContent = desc || "";
+    document.getElementById("confirm-action-ok").textContent = confirmLabel || "Confirm";
+    pendingConfirmCallback = onConfirm;
+    document.getElementById("confirm-action-modal").classList.remove("hidden");
+    refreshIcons();
   }
 
-  function renderChatMessages() {
+  function closeConfirmModal() {
+    pendingConfirmCallback = null;
+    document.getElementById("confirm-action-modal").classList.add("hidden");
+  }
+
+  function openImageLightbox(src, filename) {
+    if (!src) return;
+    document.getElementById("lightbox-img").src = src;
+    document.getElementById("lightbox-filename").textContent = filename || "Image Preview";
+    document.getElementById("image-lightbox").classList.remove("hidden");
+    refreshIcons();
+  }
+
+  function closeImageLightbox() {
+    document.getElementById("image-lightbox").classList.add("hidden");
+    document.getElementById("lightbox-img").src = "";
+  }
+
+  function getAttachmentSrc(msg) {
+    return msg.attachment_url || msg.attachment_data || "";
+  }
+
+  function isImageAttachment(msg) {
+    const mime = (msg.attachment_mime || "").toLowerCase();
+    if (mime.startsWith("image/")) return true;
+    const name = (msg.attachment_name || "").toLowerCase();
+    return /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(name);
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function triggerFileDownload(src, filename) {
+    if (!src) return;
+    let dlUrl = src;
+    if (src.startsWith("/api/chat/files/")) {
+      dlUrl = src.includes("?") ? `${src}&download=1` : `${src}?download=1`;
+    }
+    const a = document.createElement("a");
+    a.href = dlUrl;
+    a.download = filename || "download";
+    a.rel = "noopener noreferrer";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function renderDeliveryTickHtml(status) {
+    if (status === "read") {
+      return `<span class="inline-flex items-center text-sky-500 dark:text-sky-400" title="Read"><i data-lucide="check-check" class="w-3.5 h-3.5"></i></span>`;
+    }
+    if (status === "delivered") {
+      return `<span class="inline-flex items-center text-stone-400 dark:text-[#8f8883]" title="Delivered"><i data-lucide="check-check" class="w-3.5 h-3.5"></i></span>`;
+    }
+    return `<span class="inline-flex items-center text-stone-400 dark:text-[#8f8883]" title="Sent"><i data-lucide="check" class="w-3.5 h-3.5"></i></span>`;
+  }
+
+  function renderAttachmentHtml(msg, isOwn) {
+    const src = getAttachmentSrc(msg);
+    if (!src) return "";
+    const name = msg.attachment_name || "Attachment";
+    if (isImageAttachment(msg)) {
+      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(name)}" data-preview-src="${escapeHtml(src)}" data-preview-name="${escapeHtml(name)}" class="block max-w-[230px] max-h-[210px] rounded-xl border border-black/10 dark:border-white/10 object-cover cursor-pointer hover:opacity-95 transition-opacity" />`;
+    }
+    const sizeLabel = msg.attachment_size ? ` (${formatBytes(msg.attachment_size)})` : "";
+    const dlUrl = src.startsWith("/api/chat/files/") ? `${src}?download=1` : src;
+    return `<a href="${escapeHtml(dlUrl)}" download="${escapeHtml(name)}" class="flex items-center gap-2 px-3 py-2 rounded-xl border ${isOwn ? "border-black/15 dark:border-black/15 bg-black/10 dark:bg-black/5 text-white dark:text-[#121214]" : "border-stone-300/60 dark:border-white/12 bg-stone-200/50 dark:bg-white/[0.06] text-stone-900 dark:text-[#f7f5f3]"} text-xs hover:opacity-90"><i data-lucide="file-text" class="w-4 h-4 shrink-0"></i><span class="truncate font-medium">${escapeHtml(name)}${escapeHtml(sizeLabel)}</span><i data-lucide="download" class="w-3.5 h-3.5 shrink-0 ml-auto"></i></a>`;
+  }
+
+  function renderChatMessages(preserveScroll = false) {
     const feed = document.getElementById("chat-messages");
+    const prevScrollTop = feed.scrollTop;
     const room = state.chat.rooms.find((r) => r.id === state.chat.selectedRoomId);
     const items = state.chat.savedOnly
       ? state.chat.messages.filter((m) => m.is_saved)
@@ -1073,17 +1143,33 @@
       return;
     }
 
+    const UNSEND_LIMIT_MS = 15 * 60 * 1000;
     feed.innerHTML = items
       .map((msg) => {
         const isOwn = msg.sender.id === currentUser.id;
         const canDeleteForEveryone = isOwn || (room && isGroupAdmin(room));
+        const within15Mins = Date.now() - new Date(msg.created_at).getTime() <= UNSEND_LIMIT_MS;
+        const showUnsend = canDeleteForEveryone && within15Mins;
+        const hasAttachment = Boolean(getAttachmentSrc(msg));
+        const isOnlyImage = !msg.content && hasAttachment && isImageAttachment(msg);
+        const bubblePad = isOnlyImage ? "p-1.5" : "px-3 py-2";
+        const bubbleColors = isOwn
+          ? "bg-stone-900 dark:bg-white text-white dark:text-[#121214] rounded-tr-sm shadow-sm"
+          : "bento-card text-stone-900 dark:text-[#f7f5f3] rounded-tl-sm";
+
+        const textBlock = msg.content
+          ? `<div class="whitespace-pre-wrap break-words">${linkifyText(msg.content)}</div>`
+          : "";
+        const attBlock = renderAttachmentHtml(msg, isOwn);
+        const spacerClass = msg.content && hasAttachment ? "gap-1.5" : "";
+
         return `
           <div class="group flex items-start gap-2.5 ${isOwn ? "flex-row-reverse" : ""} animate-fade-slide">
             <div class="w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-display font-bold text-white shrink-0 mt-0.5 overflow-hidden" style="background-color:${escapeHtml(
               msg.sender.avatar_url ? "transparent" : msg.sender.avatar_color
             )}">${renderAvatarInner(msg.sender)}</div>
-            <div class="max-w-[78%] sm:max-w-[70%] space-y-1 ${isOwn ? "items-end text-right" : ""}">
-              <div class="flex items-center gap-2 text-[11px] ${isOwn ? "justify-end" : ""}">
+            <div class="max-w-[80%] sm:max-w-[70%] space-y-1 ${isOwn ? "items-end text-right" : ""}">
+              <div class="flex items-center gap-1.5 text-[11px] ${isOwn ? "justify-end" : ""}">
                 <span class="font-semibold text-stone-900 dark:text-[#f7f5f3]">${escapeHtml(
                   isOwn ? "You" : msg.sender.full_name
                 )}</span>
@@ -1095,6 +1181,7 @@
                 <span class="font-mono text-[10px] text-stone-400">${escapeHtml(
                   formatRelativeTime(msg.created_at)
                 )}</span>
+                ${isOwn ? renderDeliveryTickHtml(msg.delivery_status || "sent") : ""}
                 ${
                   msg.is_saved
                     ? `<span class="text-[10px] text-amber-500 dark:text-amber-400 flex items-center gap-0.5" title="Protected from auto-delete & Clear Chat"><i data-lucide="star" class="w-3 h-3 fill-amber-400"></i>Saved</span>`
@@ -1103,44 +1190,62 @@
               </div>
 
               <div class="flex items-center gap-1.5 ${isOwn ? "flex-row-reverse" : ""}">
-                <div class="inline-block text-left px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
-                  isOwn
-                    ? "bg-stone-900 dark:bg-white text-white dark:text-[#121214] rounded-tr-sm shadow-sm"
-                    : "bento-card text-stone-900 dark:text-[#f7f5f3] rounded-tl-sm"
-                }">
-                  ${msg.content ? `<div>${linkifyText(msg.content)}</div>` : ""}
-                  ${renderAttachmentHtml(msg, isOwn)}
-                </div>
+                <div class="inline-flex flex-col ${spacerClass} text-left ${bubblePad} rounded-2xl text-[13px] leading-snug break-words max-w-full ${bubbleColors}">${textBlock}${attBlock}</div>
 
-                <div class="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                <div class="relative shrink-0">
                   <button
                     type="button"
-                    data-save-msg="${msg.id}"
-                    title="${msg.is_saved ? "Unstar message" : "Star / Save (protected)"}"
-                    class="p-1.5 rounded-full hover:bg-stone-200/70 dark:hover:bg-white/10 ${msg.is_saved ? "text-amber-400" : "text-stone-400"}"
+                    data-msg-menu-btn="${msg.id}"
+                    title="Message actions"
+                    class="p-1.5 rounded-full text-stone-400 hover:text-stone-900 dark:hover:text-white hover:bg-stone-200/70 dark:hover:bg-white/10 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
                   >
-                    <i data-lucide="star" class="w-3.5 h-3.5 ${msg.is_saved ? "fill-amber-400" : ""}"></i>
+                    <i data-lucide="more-vertical" class="w-3.5 h-3.5"></i>
                   </button>
-                  <button
-                    type="button"
-                    data-del-me="${msg.id}"
-                    title="Delete for me"
-                    class="p-1.5 rounded-full hover:bg-stone-200/70 dark:hover:bg-white/10 text-stone-400 hover:text-rose-400"
+                  <div
+                    data-msg-menu="${msg.id}"
+                    class="hidden absolute ${isOwn ? "right-0" : "left-0"} top-full mt-1 w-40 elevated-card rounded-2xl py-1.5 z-40 text-xs shadow-2xl text-left"
                   >
-                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                  </button>
-                  ${
-                    canDeleteForEveryone
-                      ? `<button
-                          type="button"
-                          data-del-all="${msg.id}"
-                          title="Delete for everyone"
-                          class="px-2 py-1 rounded-full text-[10px] font-semibold border border-rose-500/30 text-rose-500 hover:bg-rose-500/15"
-                        >
-                          Unsend
-                        </button>`
-                      : ""
-                  }
+                    <button
+                      type="button"
+                      data-save-msg="${msg.id}"
+                      class="w-full px-3 py-1.5 text-left hover:bg-stone-200/60 dark:hover:bg-white/10 flex items-center gap-2 text-stone-800 dark:text-[#f7f5f3]"
+                    >
+                      <i data-lucide="star" class="w-3.5 h-3.5 ${msg.is_saved ? "text-amber-400 fill-amber-400" : "text-stone-400"}"></i>
+                      <span>${msg.is_saved ? "Unstar" : "Star / Save"}</span>
+                    </button>
+                    ${
+                      hasAttachment
+                        ? `<button
+                            type="button"
+                            data-download-msg="${msg.id}"
+                            class="w-full px-3 py-1.5 text-left hover:bg-stone-200/60 dark:hover:bg-white/10 flex items-center gap-2 text-stone-800 dark:text-[#f7f5f3]"
+                          >
+                            <i data-lucide="download" class="w-3.5 h-3.5 text-stone-400"></i>
+                            <span>Download</span>
+                          </button>`
+                        : ""
+                    }
+                    <button
+                      type="button"
+                      data-del-me="${msg.id}"
+                      class="w-full px-3 py-1.5 text-left hover:bg-stone-200/60 dark:hover:bg-white/10 flex items-center gap-2 text-stone-800 dark:text-[#f7f5f3]"
+                    >
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5 text-stone-400"></i>
+                      <span>Delete for me</span>
+                    </button>
+                    ${
+                      showUnsend
+                        ? `<button
+                            type="button"
+                            data-del-all="${msg.id}"
+                            class="w-full px-3 py-1.5 text-left hover:bg-rose-500/10 flex items-center gap-2 text-rose-500"
+                          >
+                            <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+                            <span>Unsend</span>
+                          </button>`
+                        : ""
+                    }
+                  </div>
                 </div>
               </div>
             </div>
@@ -1150,7 +1255,26 @@
       .join("");
 
     refreshIcons();
-    feed.scrollTop = feed.scrollHeight;
+    feed.scrollTop = preserveScroll ? prevScrollTop : feed.scrollHeight;
+
+    feed.querySelectorAll("[data-preview-src]").forEach((img) => {
+      img.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openImageLightbox(img.dataset.previewSrc, img.dataset.previewName || "Image");
+      });
+    });
+
+    feed.querySelectorAll("[data-msg-menu-btn]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const mid = btn.dataset.msgMenuBtn;
+        const menu = feed.querySelector(`[data-msg-menu="${mid}"]`);
+        const willOpen = menu && menu.classList.contains("hidden");
+        document.querySelectorAll("[data-msg-menu]").forEach((m) => m.classList.add("hidden"));
+        document.getElementById("mail-more-menu")?.classList.add("hidden");
+        if (willOpen) menu.classList.remove("hidden");
+      });
+    });
 
     feed.querySelectorAll("[data-save-msg]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -1158,8 +1282,18 @@
         const res = await api(`/api/chat/messages/${mid}/save`, { method: "POST" });
         const target = state.chat.messages.find((m) => m.id === mid);
         if (target) target.is_saved = res.is_saved;
-        renderChatMessages();
+        renderChatMessages(true);
         showToast(res.is_saved ? "Message starred & protected" : "Removed from starred");
+      });
+    });
+
+    feed.querySelectorAll("[data-download-msg]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mid = Number(btn.dataset.downloadMsg);
+        const msg = state.chat.messages.find((m) => m.id === mid);
+        if (!msg) return;
+        document.querySelectorAll("[data-msg-menu]").forEach((m) => m.classList.add("hidden"));
+        triggerFileDownload(getAttachmentSrc(msg), msg.attachment_name || "attachment");
       });
     });
 
@@ -1168,20 +1302,32 @@
         const mid = Number(btn.dataset.delMe);
         await api(`/api/chat/messages/${mid}`, { method: "DELETE" });
         state.chat.messages = state.chat.messages.filter((m) => m.id !== mid);
-        renderChatMessages();
+        renderChatMessages(true);
         loadChatRooms();
         showToast("Deleted for you");
       });
     });
 
     feed.querySelectorAll("[data-del-all]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
+      btn.addEventListener("click", () => {
         const mid = Number(btn.dataset.delAll);
-        await api(`/api/chat/messages/${mid}?for_everyone=true`, { method: "DELETE" });
-        state.chat.messages = state.chat.messages.filter((m) => m.id !== mid);
-        renderChatMessages();
-        loadChatRooms();
-        showToast("Deleted for everyone");
+        document.querySelectorAll("[data-msg-menu]").forEach((m) => m.classList.add("hidden"));
+        openConfirmModal(
+          "Unsend Message?",
+          "This will permanently remove this message for everyone in the chat (available within 15 minutes of sending).",
+          "Unsend",
+          async () => {
+            try {
+              await api(`/api/chat/messages/${mid}?for_everyone=true`, { method: "DELETE" });
+              state.chat.messages = state.chat.messages.filter((m) => m.id !== mid);
+              renderChatMessages(true);
+              loadChatRooms();
+              showToast("Message unsent");
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          }
+        );
       });
     });
   }
@@ -1206,6 +1352,8 @@
           content,
           attachment_name: att?.name || null,
           attachment_mime: att?.mime || null,
+          attachment_url: att?.url || null,
+          attachment_size: att?.size || null,
           attachment_data: att?.data || null,
         }),
       });
@@ -1393,9 +1541,30 @@
       } else if (data.type === "chat_message_deleted") {
         if (state.chat.selectedRoomId === data.room_id) {
           state.chat.messages = state.chat.messages.filter((m) => m.id !== data.message_id);
-          renderChatMessages();
+          renderChatMessages(true);
         }
         loadChatRooms();
+      } else if (data.type === "receipt_updated") {
+        if (state.chat.selectedRoomId === data.room_id && data.user_id !== currentUser.id) {
+          let changed = false;
+          state.chat.messages.forEach((m) => {
+            if (m.sender.id !== currentUser.id) return;
+            if (data.last_read_message_id && m.id <= data.last_read_message_id && m.delivery_status !== "read") {
+              m.delivery_status = "read";
+              changed = true;
+            } else if (
+              data.last_delivered_message_id &&
+              m.id <= data.last_delivered_message_id &&
+              m.delivery_status === "sent"
+            ) {
+              m.delivery_status = "delivered";
+              changed = true;
+            }
+          });
+          if (changed) {
+            renderChatMessages(true);
+          }
+        }
       } else if (data.type === "room_updated") {
         const updated = data.room;
         const idx = state.chat.rooms.findIndex((r) => r.id === updated.id);
@@ -1508,11 +1677,22 @@
   }
 
   function applyGeneralTemplate() {
+    const prevCategory = state.compose.category;
     state.compose.category = "general";
     updateTemplateButtonsUI();
     const subjEl = document.getElementById("compose-subject");
     if (subjEl.value.startsWith("[Morning Plan]") || subjEl.value.startsWith("[EOD Report]")) {
       subjEl.value = "";
+    }
+    const editorEl = document.getElementById("compose-editor");
+    const html = editorEl.innerHTML || "";
+    if (
+      prevCategory === "morning_report" ||
+      prevCategory === "eod_report" ||
+      html.includes("Today's Primary Goals") ||
+      html.includes("Tasks Completed Today")
+    ) {
+      editorEl.innerHTML = "";
     }
   }
 
@@ -1935,6 +2115,11 @@
     }
     document.getElementById("group-modal").classList.remove("hidden");
     refreshIcons();
+
+    document.querySelectorAll("#detail-body img").forEach((img) => {
+      img.classList.add("cursor-pointer", "max-w-full", "rounded-xl");
+      img.addEventListener("click", () => openImageLightbox(img.src, img.alt || "Attachment preview"));
+    });
   }
 
   function openGroupSettingsModal() {
@@ -1953,6 +2138,11 @@
     document.getElementById("group-edit-desc").value = room.description || "";
     document.getElementById("group-settings-modal").classList.remove("hidden");
     refreshIcons();
+
+    document.querySelectorAll("#detail-body img").forEach((img) => {
+      img.classList.add("cursor-pointer", "max-w-full", "rounded-xl");
+      img.addEventListener("click", () => openImageLightbox(img.src, img.alt || "Attachment preview"));
+    });
   }
 
   function openGroupMembersModal() {
@@ -2351,24 +2541,22 @@
       renderChatMessages();
     });
 
-    // Clear Chat (preserves starred/saved messages)
-    document.getElementById("btn-clear-chat").addEventListener("click", async () => {
+    // Clear Chat (preserves starred/saved messages, with confirmation modal)
+    document.getElementById("btn-clear-chat").addEventListener("click", () => {
       if (!state.chat.selectedRoomId) return;
-      const btn = document.getElementById("btn-clear-chat");
-      if (btn.dataset.confirming !== "true") {
-        btn.dataset.confirming = "true";
-        showToast("Click Clear Chat again to remove all non-starred messages", "info");
-        setTimeout(() => {
-          btn.dataset.confirming = "false";
-        }, 3500);
-        return;
-      }
-      btn.dataset.confirming = "false";
-      const res = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/clear`, { method: "POST" });
-      state.chat.messages = await api(`/api/chat/rooms/${state.chat.selectedRoomId}/messages`);
-      renderChatMessages();
-      loadChatRooms();
-      showToast(`Chat cleared (${res.kept_starred_count} starred kept)`, "success");
+      const roomId = state.chat.selectedRoomId;
+      openConfirmModal(
+        "Clear Chat?",
+        "This will remove all messages in this conversation for you, while keeping your starred/saved messages safe.",
+        "Clear Chat",
+        async () => {
+          const res = await api(`/api/chat/rooms/${roomId}/clear`, { method: "POST" });
+          state.chat.messages = await api(`/api/chat/rooms/${roomId}/messages`);
+          renderChatMessages();
+          loadChatRooms();
+          showToast(`Chat cleared (${res.kept_starred_count} starred kept)`, "success");
+        }
+      );
     });
 
     // Emoji Picker Popover
@@ -2402,27 +2590,50 @@
       }
     });
 
-    // Chat Document / Image Upload
+    // Chat Document / Image Upload (2MB max images, 100MB max files/archives)
     document.getElementById("chat-file-input").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
-        showToast("File must be 5 MB or smaller.", "error");
+      const isImg =
+        (file.type && file.type.startsWith("image/")) ||
+        /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file.name);
+      const maxBytes = isImg ? 2 * 1024 * 1024 : 100 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        showToast(
+          isImg ? "Images must be 2 MB or smaller." : "Files & folders/archives must be 100 MB or smaller.",
+          "error"
+        );
         e.target.value = "";
         return;
       }
+      const previewBox = document.getElementById("chat-attachment-preview");
+      const previewName = document.getElementById("chat-attachment-name");
+      previewName.textContent = `Uploading ${file.name}...`;
+      previewBox.classList.remove("hidden");
       try {
-        const data = await readFileAsDataUrl(file);
+        const formData = new FormData();
+        formData.append("file", file);
+        const resp = await fetch("/api/chat/upload", {
+          method: "POST",
+          body: formData,
+        });
+        const uploaded = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(uploaded.detail || "Upload failed");
+        }
         state.chat.pendingAttachment = {
-          name: file.name,
-          mime: file.type || "application/octet-stream",
-          data,
+          name: uploaded.attachment_name || file.name,
+          mime: uploaded.attachment_mime || file.type || "application/octet-stream",
+          url: uploaded.attachment_url,
+          size: uploaded.attachment_size || file.size,
         };
-        document.getElementById("chat-attachment-name").textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024))} KB)`;
-        document.getElementById("chat-attachment-preview").classList.remove("hidden");
+        previewName.textContent = `${state.chat.pendingAttachment.name} (${formatBytes(state.chat.pendingAttachment.size)})`;
         refreshIcons();
-      } catch {
-        showToast("Failed to load file.", "error");
+      } catch (err) {
+        state.chat.pendingAttachment = null;
+        previewBox.classList.add("hidden");
+        e.target.value = "";
+        showToast(err.message || "Failed to upload file.", "error");
       }
     });
     document.getElementById("chat-attachment-clear").addEventListener("click", () => {
@@ -2670,6 +2881,82 @@
       renderReadingPane(null);
       await Promise.all([loadStats(), loadEmails(false)]);
       showToast("Message permanently deleted");
+    });
+
+    // Mail 3-Dots More Menu
+    const mailMoreMenu = document.getElementById("mail-more-menu");
+    document.getElementById("btn-mail-more")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      document.querySelectorAll("[data-msg-menu]").forEach((m) => m.classList.add("hidden"));
+      mailMoreMenu?.classList.toggle("hidden");
+    });
+    document.getElementById("mail-menu-star")?.addEventListener("click", async () => {
+      mailMoreMenu?.classList.add("hidden");
+      if (!state.selectedEmail) return;
+      await updateEmailFlags(state.selectedEmail.id, { is_starred: !state.selectedEmail.is_starred });
+    });
+    document.getElementById("mail-menu-download")?.addEventListener("click", () => {
+      mailMoreMenu?.classList.add("hidden");
+      if (!state.selectedEmail) return;
+      const em = state.selectedEmail;
+      const docContent = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(em.subject)}</title></head><body style="font-family:sans-serif;max-width:760px;margin:32px auto;line-height:1.6;"><h2>${escapeHtml(em.subject)}</h2><p><strong>From:</strong> ${escapeHtml(em.sender.full_name)} &lt;${escapeHtml(em.sender.internal_email)}&gt;<br><strong>To:</strong> ${escapeHtml(em.recipient_emails.join(", "))}<br><strong>Date:</strong> ${escapeHtml(formatFullTime(em.created_at))}</p><hr>${em.body_html}</body></html>`;
+      const blob = new Blob([docContent], { type: "text/html;charset=utf-8" });
+      const blobUrl = URL.createObjectURL(blob);
+      const safeName = (em.subject || "message").replace(/[^a-z0-9._-]+/gi, "_").slice(0, 50);
+      triggerFileDownload(blobUrl, `${safeName}.html`);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    });
+    document.getElementById("mail-menu-delete")?.addEventListener("click", async () => {
+      mailMoreMenu?.classList.add("hidden");
+      if (!state.selectedEmail) return;
+      if (state.selectedEmail.is_deleted) {
+        await api(`/api/emails/${state.selectedEmail.id}`, { method: "DELETE" });
+        state.selectedId = null;
+        state.selectedEmail = null;
+        renderReadingPane(null);
+        await Promise.all([loadStats(), loadEmails(false)]);
+        showToast("Message permanently deleted");
+      } else {
+        await updateEmailFlags(state.selectedEmail.id, { is_deleted: true });
+        showToast("Moved to Trash");
+      }
+    });
+
+    // Image Preview Lightbox
+    const lightbox = document.getElementById("image-lightbox");
+    document.getElementById("lightbox-close")?.addEventListener("click", closeImageLightbox);
+    lightbox?.addEventListener("click", (e) => {
+      if (e.target === lightbox) closeImageLightbox();
+    });
+
+    // Confirmation Modal (Clear Chat & Unsend)
+    const confirmModal = document.getElementById("confirm-action-modal");
+    document.getElementById("confirm-action-cancel")?.addEventListener("click", closeConfirmModal);
+    confirmModal?.addEventListener("click", (e) => {
+      if (e.target === confirmModal) closeConfirmModal();
+    });
+    document.getElementById("confirm-action-ok")?.addEventListener("click", async () => {
+      const fn = pendingConfirmCallback;
+      closeConfirmModal();
+      if (typeof fn === "function") await fn();
+    });
+
+    // Close open 3-dot menus on outside click & modals on Escape
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("[data-msg-menu]") && !e.target.closest("[data-msg-menu-btn]")) {
+        document.querySelectorAll("[data-msg-menu]").forEach((m) => m.classList.add("hidden"));
+      }
+      if (!e.target.closest("#mail-more-menu") && !e.target.closest("#btn-mail-more")) {
+        mailMoreMenu?.classList.add("hidden");
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeImageLightbox();
+        closeConfirmModal();
+        document.querySelectorAll("[data-msg-menu]").forEach((m) => m.classList.add("hidden"));
+        mailMoreMenu?.classList.add("hidden");
+      }
     });
 
     // Settings Modal (Dark/Light Theme + Retention + Password + Logout)

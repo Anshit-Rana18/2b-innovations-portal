@@ -4,6 +4,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.models import ChatMember
 from app.realtime import manager
+from app.routers.chat import mark_delivered_for_user
 from app.security import get_user_from_token
 
 router = APIRouter(tags=["ws"])
@@ -27,6 +28,14 @@ async def websocket_endpoint(websocket: WebSocket):
     user_id = user.id
     user_name = user.full_name
     await manager.connect(user_id, websocket)
+
+    # Mark pending messages as delivered as soon as the user comes online
+    db_deliv = SessionLocal()
+    try:
+        await mark_delivered_for_user(db_deliv, user_id)
+    finally:
+        db_deliv.close()
+
     try:
         await websocket.send_json(
             {

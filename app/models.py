@@ -145,6 +145,7 @@ class ChatMember(Base):
     )
     member_role: Mapped[str] = mapped_column(String(16), nullable=False, default="member")  # owner | member
     last_read_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_delivered_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     visible_from_message_id: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
@@ -166,6 +167,8 @@ class ChatMessage(Base):
     attachment_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attachment_mime: Mapped[str | None] = mapped_column(String(120), nullable=True)
     attachment_data: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attachment_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    attachment_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True, nullable=False)
 
     room: Mapped["ChatRoom"] = relationship("ChatRoom", back_populates="messages")

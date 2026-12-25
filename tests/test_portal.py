@@ -394,3 +394,52 @@ def test_upload_limits_delivery_ticks_and_15min_unsend():
 
     unsend_fresh = anshit.delete(f"/api/chat/messages/{msg['id']}?for_everyone=true")
     assert unsend_fresh.status_code == 200
+
+
+def test_db_file_persistence_contacts_aliases_and_language():
+    from app.models import StoredFile
+
+    anshit = TestClient(app)
+    anshit.post("/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASS})
+
+    sameer = TestClient(app)
+    sameer_user = sameer.post(
+        "/api/auth/register",
+        json={"full_name": "Sameer", "role": "Engineer", "email": "sameer.cfg@gmail.com", "password": "Password@123"},
+    ).json()["user"]
+
+    # Directory endpoint returns both users cleanly without /search?q=
+    dir_res = anshit.get("/api/users/directory")
+    assert dir_res.status_code == 200
+    assert len(dir_res.json()) == 2
+
+    # Contact aliases (Settings -> Contacts)
+    put_alias = anshit.put(f"/api/users/contacts/{sameer_user['id']}", json={"nickname": "Sam Tech"})
+    assert put_alias.status_code == 200
+    assert put_alias.json()["nickname"] == "Sam Tech"
+    aliases = anshit.get("/api/users/contacts").json()
+    assert aliases == [{"contact_user_id": sameer_user["id"], "nickname": "Sam Tech"}]
+
+    # Language preference (Settings -> General)
+    lang_res = anshit.patch("/api/auth/language", json={"language": "hi"})
+    assert lang_res.status_code == 200
+    assert lang_res.json()["user"]["language"] == "hi"
+
+    # Uploaded files persist directly in StoredFile table & enforce 15 MB non-image cap
+    pdf_bytes = b"%PDF-1.4\n%fake-pdf-body"
+    up_pdf = anshit.post("/api/chat/upload", files={"file": ("doc.pdf", pdf_bytes, "application/pdf")})
+    assert up_pdf.status_code == 200
+    pdf_url = up_pdf.json()["attachment_url"]
+    stored_name = pdf_url.rsplit("/", 1)[-1]
+
+    db = SessionLocal()
+    try:
+        sf = db.query(StoredFile).filter(StoredFile.stored_name == stored_name).first()
+        assert sf is not None
+        assert sf.data == pdf_bytes
+    finally:
+        db.close()
+
+    oversize_doc = b"Z" * (15 * 1024 * 1024 + 64)
+    res_big_doc = anshit.post("/api/chat/upload", files={"file": ("huge.zip", oversize_doc, "application/zip")})
+    assert res_big_doc.status_code == 413

@@ -8,15 +8,11 @@ services:
     healthCheckPath: /health
     envVars:
       - key: APP_NAME
-        value: 2B Innovations
+        value: 2bCONNECT
       - key: WORKSPACE_BRAND
-        value: ToBe Innovations
+        value: 2bCONNECT
       - key: EMAIL_DOMAIN
         value: "@gmail.com"
-      - key: ADMIN_EMAIL
-        value: ranaanshit3@gmail.com
-      - key: ADMIN_DEFAULT_PASSWORD
-        value: "@anshit#1"
       - key: COOKIE_SECURE
         value: "true"
       - key: AUTO_SEED_ON_EMPTY

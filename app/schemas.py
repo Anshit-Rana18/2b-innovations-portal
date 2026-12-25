@@ -95,6 +95,24 @@ class RetentionSettingsRequest(BaseModel):
     chat_retention_days: Literal[1, 30] | None = None
 
 
+class LanguageUpdateRequest(BaseModel):
+    language: Literal["en", "hi"]
+
+
+class ContactAliasIn(BaseModel):
+    nickname: str = Field(..., min_length=0, max_length=120)
+
+    @field_validator("nickname")
+    @classmethod
+    def clean_nick(cls, v: str) -> str:
+        return " ".join(v.strip().split())
+
+
+class ContactAliasOut(BaseModel):
+    contact_user_id: int
+    nickname: str
+
+
 class UserPublic(BaseModel):
     id: int
     full_name: str
@@ -105,6 +123,7 @@ class UserPublic(BaseModel):
     avatar_url: str | None = None
     mail_retention_days: int | None = None
     chat_retention_days: int | None = None
+    language: str = "en"
     created_at: datetime
 
     model_config = {"from_attributes": True}

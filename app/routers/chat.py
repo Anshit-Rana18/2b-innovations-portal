@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
 
@@ -14,6 +14,7 @@ from app.models import (
     ChatMessage,
     ChatRoom,
     ChatSavedMessage,
+    StoredFile,
     User,
     utc_now,
 )
@@ -33,8 +34,8 @@ from app.security import get_current_user
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
-MAX_IMAGE_BYTES = 2 * 1024 * 1024       # 2 MB for images
-MAX_FILE_BYTES = 100 * 1024 * 1024      # 100 MB for documents / PDFs / archives
+MAX_IMAGE_BYTES = 2 * 1024 * 1024       # 2 MB for images (stored persistently in DB)
+MAX_FILE_BYTES = 15 * 1024 * 1024       # 15 MB for documents / PDFs / archives (DB-safe persistence)
 UNSEND_WINDOW = timedelta(minutes=15)   # 15-minute unsend limit
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 
@@ -107,7 +108,13 @@ def _is_group_owner(room: ChatRoom, membership: ChatMember, user_id: int) -> boo
     return membership.member_role == "owner" or room.created_by == user_id
 
 
-def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
+def _serialize_room(
+    room: ChatRoom,
+    viewer_id: int,
+    db: Session,
+    hidden_ids: set[int] | None = None,
+    saved_ids: set[int] | None = None,
+) -> ChatRoomOut:
     members_sorted = sorted(room.members, key=lambda m: (m.user_id == viewer_id, m.user.full_name.lower()))
     member_users = [UserPublic.model_validate(m.user) for m in members_sorted]
 
@@ -115,8 +122,10 @@ def _serialize_room(room: ChatRoom, viewer_id: int, db: Session) -> ChatRoomOut:
     last_read_id = viewer_member.last_read_message_id if viewer_member else 0
     visible_from_id = viewer_member.visible_from_message_id if viewer_member else 0
 
-    hidden_ids = _hidden_ids_for_user(db, viewer_id)
-    saved_ids = _saved_ids_for_user(db, viewer_id)
+    if hidden_ids is None:
+        hidden_ids = _hidden_ids_for_user(db, viewer_id)
+    if saved_ids is None:
+        saved_ids = _saved_ids_for_user(db, viewer_id)
 
     last_msg_q = (
         db.query(ChatMessage)
@@ -233,40 +242,44 @@ def get_online_users(_current_user: User = Depends(get_current_user)):
 @router.post("/upload")
 async def upload_chat_attachment(
     file: UploadFile = File(...),
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     safe_name = _safe_filename(file.filename or "attachment")
     mime = (file.content_type or "application/octet-stream").lower()
     ext = Path(safe_name).suffix.lower()
     is_image = mime.startswith("image/") or ext in IMAGE_EXTS
     max_bytes = MAX_IMAGE_BYTES if is_image else MAX_FILE_BYTES
-    limit_label = "2 MB" if is_image else "100 MB"
+    limit_label = "2 MB" if is_image else "15 MB"
 
     stored_name = f"{uuid.uuid4().hex}_{safe_name}"
-    dest = UPLOAD_DIR / stored_name
+    chunks: list[bytes] = []
     total_bytes = 0
 
-    try:
-        with dest.open("wb") as out_f:
-            while True:
-                chunk = await file.read(1024 * 1024)
-                if not chunk:
-                    break
-                total_bytes += len(chunk)
-                if total_bytes > max_bytes:
-                    raise HTTPException(
-                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                        detail=f"{'Image' if is_image else 'File'} exceeds the {limit_label} maximum size.",
-                    )
-                out_f.write(chunk)
-    except HTTPException:
-        if dest.exists():
-            dest.unlink(missing_ok=True)
-        raise
-    except Exception as exc:
-        if dest.exists():
-            dest.unlink(missing_ok=True)
-        raise HTTPException(status_code=500, detail=f"Failed to upload file: {exc}") from exc
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"{'Image' if is_image else 'File'} exceeds the {limit_label} maximum size.",
+            )
+        chunks.append(chunk)
+
+    raw_bytes = b"".join(chunks)
+    stored = StoredFile(
+        stored_name=stored_name,
+        original_name=safe_name,
+        mime_type=mime,
+        size_bytes=total_bytes,
+        data=raw_bytes,
+        uploader_id=current_user.id,
+        created_at=utc_now(),
+    )
+    db.add(stored)
+    db.commit()
 
     return {
         "attachment_name": safe_name,
@@ -281,9 +294,20 @@ def download_chat_attachment(
     stored_name: str,
     download: bool = Query(default=False),
     _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     if "/" in stored_name or "\\" in stored_name or ".." in stored_name:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
+
+    row = db.query(StoredFile).filter(StoredFile.stored_name == stored_name).first()
+    if row:
+        headers = {"Cache-Control": "private, max-age=86400"}
+        if download:
+            safe_disp = row.original_name.replace('"', "")
+            headers["Content-Disposition"] = f'attachment; filename="{safe_disp}"'
+            return Response(content=row.data, media_type="application/octet-stream", headers=headers)
+        return Response(content=row.data, media_type=row.mime_type or "application/octet-stream", headers=headers)
+
     file_path = UPLOAD_DIR / stored_name
     if not file_path.is_file():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found.")
@@ -309,6 +333,8 @@ async def list_chat_rooms(
     if not room_ids:
         return []
 
+    hidden_ids = _hidden_ids_for_user(db, current_user.id)
+    saved_ids = _saved_ids_for_user(db, current_user.id)
     rooms = (
         db.query(ChatRoom)
         .options(joinedload(ChatRoom.members).joinedload(ChatMember.user))
@@ -316,7 +342,7 @@ async def list_chat_rooms(
         .order_by(ChatRoom.updated_at.desc())
         .all()
     )
-    return [_serialize_room(r, current_user.id, db) for r in rooms]
+    return [_serialize_room(r, current_user.id, db, hidden_ids=hidden_ids, saved_ids=saved_ids) for r in rooms]
 
 
 @router.post("/direct", response_model=ChatRoomOut)
@@ -836,7 +862,14 @@ async def delete_chat_message(
             )
 
         member_ids = [m.user_id for m in room.members]
+        att_url = msg.attachment_url
         db.delete(msg)
+        db.flush()
+        if att_url and att_url.startswith("/api/chat/files/"):
+            sname = att_url.rsplit("/", 1)[-1]
+            still_used = db.query(ChatMessage.id).filter(ChatMessage.attachment_url == att_url).first()
+            if not still_used:
+                db.query(StoredFile).filter(StoredFile.stored_name == sname).delete()
         db.commit()
         await manager.send_to_users(
             member_ids,

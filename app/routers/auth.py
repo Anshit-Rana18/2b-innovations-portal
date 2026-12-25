@@ -8,6 +8,7 @@ from app.realtime import manager
 from app.retention import apply_retention_for_user
 from app.schemas import (
     ChangePasswordRequest,
+    LanguageUpdateRequest,
     LoginRequest,
     ProfileUpdateRequest,
     RegisterRequest,
@@ -136,6 +137,19 @@ def update_retention_settings(
 
     cleanup = apply_retention_for_user(db, current_user)
     return {"user": UserPublic.model_validate(current_user), "cleanup": cleanup}
+
+
+@router.patch("/language")
+def update_language(
+    payload: LanguageUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    current_user.language = payload.language
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
+    return {"user": UserPublic.model_validate(current_user)}
 
 
 @router.post("/change-password")

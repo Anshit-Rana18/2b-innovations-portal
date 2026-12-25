@@ -31,7 +31,6 @@ def workspace_page(
             "workspace_brand": settings.WORKSPACE_BRAND,
             "company_footer_name": settings.COMPANY_FOOTER_NAME,
             "email_domain": settings.EMAIL_DOMAIN,
-            "admin_email": settings.ADMIN_EMAIL,
             "asset_version": ASSET_VERSION,
             "user_json": UserPublic.model_validate(current_user).model_dump(mode="json"),
         },
@@ -56,7 +55,6 @@ def login_page(
             "workspace_brand": settings.WORKSPACE_BRAND,
             "company_footer_name": settings.COMPANY_FOOTER_NAME,
             "email_domain": settings.EMAIL_DOMAIN,
-            "admin_email": settings.ADMIN_EMAIL,
             "asset_version": ASSET_VERSION,
         },
     )
@@ -80,7 +78,6 @@ def register_page(
             "workspace_brand": settings.WORKSPACE_BRAND,
             "company_footer_name": settings.COMPANY_FOOTER_NAME,
             "email_domain": settings.EMAIL_DOMAIN,
-            "admin_email": settings.ADMIN_EMAIL,
             "asset_version": ASSET_VERSION,
         },
     )

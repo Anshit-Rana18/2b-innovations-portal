@@ -58,6 +58,8 @@ def ensure_schema_updates() -> None:
             stmts.append("ALTER TABLE users ADD COLUMN mail_retention_days INTEGER")
         if "chat_retention_days" not in user_cols:
             stmts.append("ALTER TABLE users ADD COLUMN chat_retention_days INTEGER")
+        if "language" not in user_cols:
+            stmts.append("ALTER TABLE users ADD COLUMN language VARCHAR(8) NOT NULL DEFAULT 'en'")
         if stmts:
             with engine.begin() as conn:
                 for stmt in stmts:
